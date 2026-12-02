@@ -83,6 +83,36 @@ def test_validate_destination_rejects_broken_symlink(tmp_path: Path) -> None:
         output_service.validate_destination(source, destination)
 
 
+@pytest.mark.parametrize(
+    ("resolution_failure", "expected_error"),
+    [
+        ("source", OSError),
+        ("destination", output_service.UnsafeDestinationError),
+    ],
+)
+def test_validate_destination_handles_resolution_loops(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    resolution_failure: str,
+    expected_error: type[Exception],
+) -> None:
+    source = tmp_path / "source.pdf"
+    destination = tmp_path / "destination.pdf"
+    source.write_bytes(b"source")
+    original_resolve = Path.resolve
+
+    def fail_resolution(path: Path, *, strict: bool = False) -> Path:
+        selected_path = source if resolution_failure == "source" else destination
+        if path == selected_path:
+            raise RuntimeError("private path")
+        return original_resolve(path, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", fail_resolution)
+
+    with pytest.raises(expected_error):
+        output_service.validate_destination(source, destination)
+
+
 def test_publish_output_uses_hard_link_and_removes_temporary_file(
     tmp_path: Path,
 ) -> None:
@@ -164,3 +194,30 @@ def test_publish_cleanup_failure_rolls_back_published_destination(
     assert not destination.exists()
     assert temporary.exists()
     output_service.cleanup_temporary_output(temporary)
+
+
+def test_temporary_output_is_removed_when_descriptor_close_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real_mkstemp = output_service.tempfile.mkstemp
+    real_close = os.close
+    temporary_paths: list[Path] = []
+
+    def track_mkstemp(*args: object, **kwargs: object) -> tuple[int, str]:
+        descriptor, name = real_mkstemp(*args, **kwargs)
+        temporary_paths.append(Path(name))
+        return descriptor, name
+
+    def close_then_fail(descriptor: int) -> None:
+        real_close(descriptor)
+        raise OSError("private close error")
+
+    monkeypatch.setattr(output_service.tempfile, "mkstemp", track_mkstemp)
+    monkeypatch.setattr(output_service.os, "close", close_then_fail)
+
+    with pytest.raises(OSError, match="private close error"):
+        output_service.create_temporary_output(tmp_path)
+
+    assert len(temporary_paths) == 1
+    assert not temporary_paths[0].exists()
