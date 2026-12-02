@@ -71,11 +71,13 @@ class FakePdf:
         *,
         is_encrypted: bool,
         save_error: OSError | None = None,
+        page_count: int = 1,
     ) -> None:
         self.is_encrypted = is_encrypted
         self.closed = False
         self.save_error = save_error
         self.saved_encryption: bool | None = None
+        self.pages = [object() for _ in range(page_count)]
 
     def close(self) -> None:
         self.closed = True
@@ -290,11 +292,28 @@ def test_unlock_pdf_saves_to_new_path_and_preserves_source(
     output_directory = tmp_path / "output"
     output_directory.mkdir()
     pdf = FakePdf(is_encrypted=True)
+    operations: list[str] = []
 
     def authenticated(_source: Path, _passwords: tuple[str, ...]) -> object:
         return pdf_engine._AuthenticationOutcome(pdf=pdf, result=None, attempts=2)
 
     monkeypatch.setattr(pdf_engine, "_authenticate_source", authenticated)
+    monkeypatch.setattr(
+        pdf_engine,
+        "_verify_output",
+        lambda _path, _page_count: operations.append("verified"),
+    )
+    publish_output = pdf_engine.output_service.publish_output
+
+    def tracked_publish(temporary: Path, destination: Path) -> None:
+        operations.append("published")
+        publish_output(temporary, destination)
+
+    monkeypatch.setattr(
+        pdf_engine.output_service,
+        "publish_output",
+        tracked_publish,
+    )
 
     result = unlock_pdf(source, output_directory, ("candidate",))
 
@@ -307,6 +326,7 @@ def test_unlock_pdf_saves_to_new_path_and_preserves_source(
     assert pdf.saved_encryption is False
     assert pdf.closed
     assert list(output_directory.iterdir()) == [destination]
+    assert operations == ["verified", "published"]
 
 
 def test_existing_destination_is_reported_before_authentication(
@@ -393,6 +413,39 @@ def test_save_failure_returns_safe_io_error_and_cleans_temporary_output(
     assert list(output_directory.iterdir()) == []
 
 
+def test_verification_failure_publishes_nothing_and_hides_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = tmp_path / "source.pdf"
+    source.write_bytes(b"source")
+    output_directory = tmp_path / "output"
+    output_directory.mkdir()
+    pdf = FakePdf(is_encrypted=True)
+    monkeypatch.setattr(
+        pdf_engine,
+        "_authenticate_source",
+        lambda _source, _passwords: pdf_engine._AuthenticationOutcome(
+            pdf=pdf,
+            result=None,
+            attempts=1,
+        ),
+    )
+
+    def fail_verification(_path: Path, _page_count: int) -> None:
+        raise pdf_engine.OutputVerificationError("private verification details")
+
+    monkeypatch.setattr(pdf_engine, "_verify_output", fail_verification)
+
+    result = unlock_pdf(source, output_directory, ("candidate",))
+
+    assert result.status is FileStatus.VERIFICATION_FAILED
+    assert result.destination is None
+    assert "private verification details" not in (result.error or "")
+    assert pdf.closed
+    assert list(output_directory.iterdir()) == []
+
+
 def test_concurrent_output_creation_is_not_overwritten_or_left_partial(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -411,6 +464,7 @@ def test_concurrent_output_creation_is_not_overwritten_or_left_partial(
             attempts=1,
         ),
     )
+    monkeypatch.setattr(pdf_engine, "_verify_output", lambda _path, _pages: None)
     real_link = pdf_engine.output_service.os.link
     destination = output_directory / source.name
 
@@ -435,3 +489,62 @@ def test_concurrent_output_creation_is_not_overwritten_or_left_partial(
     assert destination.read_bytes() == b"concurrent output"
     assert source.read_bytes() == b"source"
     assert list(output_directory.iterdir()) == [destination]
+
+
+def _write_pdf(
+    path: Path,
+    *,
+    page_count: int,
+    encrypted: bool = False,
+) -> None:
+    with pikepdf.Pdf.new() as pdf:
+        for _ in range(page_count):
+            pdf.add_blank_page()
+        if encrypted:
+            pdf.save(
+                path,
+                encryption=pikepdf.Encryption(
+                    owner="test-owner",
+                    user="test-password",
+                    R=6,
+                ),
+            )
+        else:
+            pdf.save(path, encryption=False)
+
+
+def test_verify_output_accepts_unencrypted_pdf_with_matching_page_count(
+    tmp_path: Path,
+) -> None:
+    output = tmp_path / "output.pdf"
+    _write_pdf(output, page_count=2)
+
+    pdf_engine._verify_output(output, 2)
+
+
+def test_verify_output_rejects_wrong_page_count(tmp_path: Path) -> None:
+    output = tmp_path / "output.pdf"
+    _write_pdf(output, page_count=1)
+
+    with pytest.raises(pdf_engine.OutputVerificationError):
+        pdf_engine._verify_output(output, 2)
+
+
+@pytest.mark.parametrize("contents", [b"", b"not a PDF"])
+def test_verify_output_rejects_empty_or_invalid_file(
+    tmp_path: Path,
+    contents: bytes,
+) -> None:
+    output = tmp_path / "output.pdf"
+    output.write_bytes(contents)
+
+    with pytest.raises(pdf_engine.OutputVerificationError):
+        pdf_engine._verify_output(output, 1)
+
+
+def test_verify_output_rejects_encrypted_file(tmp_path: Path) -> None:
+    output = tmp_path / "encrypted.pdf"
+    _write_pdf(output, page_count=1, encrypted=True)
+
+    with pytest.raises(pdf_engine.OutputVerificationError):
+        pdf_engine._verify_output(output, 1)
