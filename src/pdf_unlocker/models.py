@@ -43,3 +43,41 @@ class ProcessingResult:
             raise ValueError("Processing attempts cannot be negative.")
         if self.status is FileStatus.UNLOCKED and self.destination is None:
             raise ValueError("An unlocked result requires a destination.")
+
+
+@dataclass(frozen=True, slots=True)
+class BatchSummary:
+    """Immutable aggregate of terminal results from one batch."""
+
+    results: tuple[ProcessingResult, ...]
+
+    def __post_init__(self) -> None:
+        results = tuple(self.results)
+        object.__setattr__(self, "results", results)
+        if any(
+            result.status in (FileStatus.PENDING, FileStatus.PROCESSING)
+            for result in results
+        ):
+            raise ValueError("Batch summaries require terminal processing results.")
+
+    @property
+    def total(self) -> int:
+        return len(self.results)
+
+    @property
+    def unlocked(self) -> int:
+        return sum(result.status is FileStatus.UNLOCKED for result in self.results)
+
+    @property
+    def already_unlocked(self) -> int:
+        return sum(
+            result.status is FileStatus.ALREADY_UNLOCKED for result in self.results
+        )
+
+    @property
+    def cancelled(self) -> int:
+        return sum(result.status is FileStatus.CANCELLED for result in self.results)
+
+    @property
+    def failed(self) -> int:
+        return self.total - self.unlocked - self.already_unlocked - self.cancelled

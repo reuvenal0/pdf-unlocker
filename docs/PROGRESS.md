@@ -130,3 +130,37 @@ Final review added regression coverage for nonnegative attempt counts,
 destination/source resolution failures, temporary-file cleanup after descriptor
 close failure, authentication I/O failures, output cleanup errors, and
 verification of encrypted output even when its user password is empty.
+
+## M2 — File Management and Batch Processing
+
+**Status:** Complete.
+
+Added deterministic PDF discovery for files and folders, opt-in recursive
+scanning, case-insensitive extensions, resolved-identity duplicate detection,
+and isolated safe results for invalid or inaccessible inputs. Directory
+symlinks are not traversed; PDF file symlinks are accepted and deduplicated.
+Batch processing is sequential, allocates collision-free output names without
+overwriting existing files, reports per-document outcomes, and supports
+thread-safe cooperative cancellation between documents. Progress callbacks run
+for every terminal result; `BatchSummary` derives its counts from an immutable
+result tuple. The M1 engine accepts an optional destination constrained to the
+selected output directory, preserving its verified atomic no-clobber publisher.
+
+### M2 local validation
+
+All commands ran in the project `.venv` with Python 3.12.10 on Windows.
+
+| Check | Result |
+|---|---|
+| `python -m pytest --cov=pdf_unlocker.core --cov-report=term-missing` | 107 passed; 96% core coverage |
+| `python -m pytest --cov=pdf_unlocker --cov-report=term-missing` | 107 passed; 96% overall coverage |
+| `python -m ruff check .` | Passed |
+| `python -m ruff format --check .` | Passed |
+| `python -m mypy src` | Passed |
+
+Real-pikepdf batch integration tests verify duplicate-name suffixing, preservation
+of existing destinations and source hashes, output encryption/page counts, and
+per-file output-directory failures. Cancellation remains cooperative and does
+not interrupt an active pikepdf operation. A destination created concurrently
+after name allocation returns a safe `OUTPUT_EXISTS` result. M2 changes have
+only been validated locally; no M2 CI run has been triggered.
