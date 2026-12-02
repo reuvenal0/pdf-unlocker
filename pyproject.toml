@@ -1,0 +1,72 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pdf-unlocker"
+version = "0.1.0"
+description = "An offline desktop application for unlocking authorized PDF files."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "PySide6",
+    "pikepdf",
+]
+
+[project.optional-dependencies]
+dev = [
+    "mypy",
+    "pyinstaller",
+    "pytest",
+    "pytest-cov",
+    "pytest-qt",
+    "ruff",
+]
+
+[project.scripts]
+pdf-unlocker = "pdf_unlocker.application:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 88
+extend-exclude = [
+    "unlock_pdfs.py",
+    "build",
+    "dist",
+    "*.egg-info",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".pytest_cache",
+    "htmlcov",
+]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+exclude = ["docs/IMPLEMENTATION_PLAN.md"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-config", "--strict-markers"]
+
+[tool.coverage.run]
+branch = true
+source = ["pdf_unlocker"]
+
+[tool.coverage.report]
+show_missing = true
