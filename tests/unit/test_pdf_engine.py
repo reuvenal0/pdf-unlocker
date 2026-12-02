@@ -22,19 +22,27 @@ def test_unlock_pdf_has_declared_engine_interface() -> None:
     parameters = signature.parameters
     hints = get_type_hints(unlock_pdf)
 
-    assert tuple(parameters) == ("source", "output_directory", "passwords")
+    assert tuple(parameters) == (
+        "source",
+        "output_directory",
+        "passwords",
+        "destination",
+    )
     assert tuple(hints[name] for name in parameters) == (
         Path,
         Path,
         tuple[str, ...],
+        Path | None,
     )
     assert all(
-        parameter.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
-        for parameter in parameters.values()
+        parameters[name].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
+        for name in ("source", "output_directory", "passwords")
     )
+    assert parameters["destination"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert parameters["destination"].default is None
     assert all(
-        parameter.default is inspect.Parameter.empty
-        for parameter in parameters.values()
+        parameters[name].default is inspect.Parameter.empty
+        for name in ("source", "output_directory", "passwords")
     )
     assert hints["return"] is ProcessingResult
 
@@ -380,6 +388,76 @@ def test_unlock_pdf_saves_to_new_path_and_preserves_source(
     assert pdf.closed
     assert list(output_directory.iterdir()) == [destination]
     assert operations == ["verified", "published"]
+
+
+def test_unlock_pdf_writes_to_explicit_destination_in_output_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = tmp_path / "source.pdf"
+    source.write_bytes(b"encrypted source")
+    output_directory = tmp_path / "output"
+    output_directory.mkdir()
+    destination = output_directory / "source (2).pdf"
+    pdf = FakePdf(is_encrypted=True)
+    monkeypatch.setattr(
+        pdf_engine,
+        "_authenticate_source",
+        lambda _source, _passwords: pdf_engine._AuthenticationOutcome(
+            pdf=pdf,
+            result=None,
+            attempts=1,
+        ),
+    )
+    monkeypatch.setattr(
+        pdf_engine,
+        "_verify_output",
+        lambda _path, _page_count: None,
+    )
+
+    result = unlock_pdf(
+        source,
+        output_directory,
+        ("candidate",),
+        destination=destination,
+    )
+
+    assert result.status is FileStatus.UNLOCKED
+    assert result.destination == destination
+    assert destination.read_bytes() == b"decrypted PDF content"
+    assert source.read_bytes() == b"encrypted source"
+
+
+def test_unlock_pdf_rejects_destination_outside_output_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = tmp_path / "source.pdf"
+    source.write_bytes(b"source")
+    output_directory = tmp_path / "output"
+    output_directory.mkdir()
+
+    def authentication_must_not_run(
+        _source: Path,
+        _passwords: tuple[str, ...],
+    ) -> object:
+        pytest.fail("Authentication ran for a destination outside the output folder")
+
+    monkeypatch.setattr(
+        pdf_engine,
+        "_authenticate_source",
+        authentication_must_not_run,
+    )
+
+    result = unlock_pdf(
+        source,
+        output_directory,
+        ("candidate",),
+        destination=tmp_path / "outside.pdf",
+    )
+
+    assert result.status is FileStatus.NAME_COLLISION
+    assert result.destination is None
 
 
 def test_existing_destination_is_reported_before_authentication(

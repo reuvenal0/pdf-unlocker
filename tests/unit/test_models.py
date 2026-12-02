@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from pdf_unlocker.models import FileStatus, ProcessingResult
+from pdf_unlocker.models import BatchSummary, FileStatus, ProcessingResult
 
 
 def test_file_status_values_and_names() -> None:
@@ -152,6 +152,52 @@ def test_processing_result_repr_omits_error_text(tmp_path: Path) -> None:
 
     assert result.error == sensitive_error_text
     assert sensitive_error_text not in repr(result)
+
+
+def test_batch_summary_counts_terminal_results(tmp_path: Path) -> None:
+    source = tmp_path / "source.pdf"
+    results = (
+        ProcessingResult(source, tmp_path / "unlocked.pdf", FileStatus.UNLOCKED),
+        ProcessingResult(source, None, FileStatus.ALREADY_UNLOCKED),
+        ProcessingResult(source, None, FileStatus.CANCELLED),
+        ProcessingResult(source, None, FileStatus.IO_ERROR),
+    )
+
+    summary = BatchSummary(results)
+
+    assert summary.total == 4
+    assert summary.unlocked == 1
+    assert summary.already_unlocked == 1
+    assert summary.cancelled == 1
+    assert summary.failed == 1
+
+
+def test_batch_summary_rejects_nonterminal_results(tmp_path: Path) -> None:
+    pending = ProcessingResult(
+        tmp_path / "source.pdf",
+        None,
+        FileStatus.PENDING,
+    )
+
+    with pytest.raises(ValueError, match="terminal"):
+        BatchSummary((pending,))
+
+
+def test_batch_summary_copies_mutable_results_to_an_immutable_tuple(
+    tmp_path: Path,
+) -> None:
+    result = ProcessingResult(
+        tmp_path / "source.pdf",
+        None,
+        FileStatus.ALREADY_UNLOCKED,
+    )
+    results = [result]
+
+    summary = BatchSummary(results)
+    results.clear()
+
+    assert summary.results == (result,)
+    assert isinstance(summary.results, tuple)
 
 
 def test_domain_models_import_without_qt_or_pdf_libraries() -> None:
