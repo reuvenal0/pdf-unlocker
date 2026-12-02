@@ -29,6 +29,9 @@ installation completed without bypassing the declared `>=3.12,<3.13` requirement
 
 ### CI
 
-The workflow YAML was parsed locally and is configured to run installation,
-Ruff lint/format, mypy, and pytest with coverage on Ubuntu/Python 3.12. Remote
-GitHub Actions execution has not been run or verified.
+An Ubuntu CI run failed during pytest-qt initialization because
+`libEGL.so.1` was unavailable when importing `PySide6.QtGui`. The workflow now
+installs Ubuntu's `libegl1` and `libgl1` packages and sets
+`QT_QPA_PLATFORM=offscreen` for headless testing. It retains all validation
+steps on Ubuntu/Python 3.12. The fix is pending a remote GitHub Actions rerun;
+success has not yet been verified.
