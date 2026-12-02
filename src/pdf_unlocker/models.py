@@ -39,5 +39,7 @@ class ProcessingResult:
     error: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
+        if self.attempts < 0:
+            raise ValueError("Processing attempts cannot be negative.")
         if self.status is FileStatus.UNLOCKED and self.destination is None:
             raise ValueError("An unlocked result requires a destination.")

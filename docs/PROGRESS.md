@@ -42,9 +42,10 @@ success has not yet been verified.
 
 M1.1 establishes the typed file status enum, immutable slotted processing result,
 and `unlock_pdf` engine contract. An `UNLOCKED` result requires a destination,
-and error text is excluded from the result's representation. Error messages must
-be controlled and sanitized; the model cannot validate their contents, so the
-PDF engine maps exceptions to safe messages before constructing results.
+attempt counts cannot be negative, and error text is excluded from the result's
+representation. Error messages must be controlled and sanitized; the model
+cannot validate their contents, so the PDF engine maps exceptions to safe
+messages before constructing results.
 
 ### Local validation at the M1.1 checkpoint
 
@@ -118,7 +119,13 @@ All commands below ran in the project `.venv` with Python 3.12.10.
 
 | Check | Result |
 |---|---|
-| `python -m pytest --cov=pdf_unlocker --cov-report=term-missing` | 64 passed; 89% total coverage |
+| `python -m pytest --cov=pdf_unlocker.core --cov-report=term-missing` | 75 passed; 98% core coverage |
+| `python -m pytest --cov=pdf_unlocker --cov-report=term-missing` | 75 passed; 97% overall coverage |
 | `python -m ruff check .` | Passed |
 | `python -m ruff format --check .` | Passed |
 | `python -m mypy src` | Passed |
+
+Final review added regression coverage for nonnegative attempt counts,
+destination/source resolution failures, temporary-file cleanup after descriptor
+close failure, authentication I/O failures, output cleanup errors, and
+verification of encrypted output even when its user password is empty.

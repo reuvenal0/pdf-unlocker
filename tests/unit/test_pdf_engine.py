@@ -70,7 +70,7 @@ class FakePdf:
         self,
         *,
         is_encrypted: bool,
-        save_error: OSError | None = None,
+        save_error: Exception | None = None,
         page_count: int = 1,
     ) -> None:
         self.is_encrypted = is_encrypted
@@ -171,6 +171,34 @@ def test_empty_password_sequence_makes_no_candidate_attempts(
     assert outcome.result.status is FileStatus.WRONG_PASSWORD
 
 
+def test_candidate_io_error_stops_later_passwords(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    def fake_open(_source: Path, password: str) -> FakePdf:
+        calls.append(password)
+        if password == "":
+            raise pikepdf.PasswordError("authentication failed")
+        if password == "first":
+            raise OSError("private input path")
+        pytest.fail("Authentication continued after an I/O failure")
+
+    monkeypatch.setattr(pdf_engine, "_open_pdf", fake_open)
+
+    outcome = pdf_engine._authenticate_source(
+        tmp_path / "source.pdf",
+        ("first", "second"),
+    )
+
+    assert calls == ["", "first"]
+    assert outcome.attempts == 1
+    assert outcome.result is not None
+    assert outcome.result.status is FileStatus.IO_ERROR
+    assert "private input path" not in (outcome.result.error or "")
+
+
 def test_unencrypted_pdf_skips_authentication(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -191,6 +219,31 @@ def test_unencrypted_pdf_skips_authentication(
     assert pdf.closed
     assert outcome.pdf is None
     assert outcome.attempts == 0
+    assert outcome.result is not None
+    assert outcome.result.status is FileStatus.ALREADY_UNLOCKED
+
+
+def test_candidate_opening_unencrypted_pdf_returns_already_unlocked(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    probe_pdf = FakePdf(is_encrypted=True)
+    opened_pdf = FakePdf(is_encrypted=False)
+    calls: list[str] = []
+
+    def fake_open(_source: Path, password: str) -> FakePdf:
+        calls.append(password)
+        return probe_pdf if len(calls) == 1 else opened_pdf
+
+    monkeypatch.setattr(pdf_engine, "_open_pdf", fake_open)
+
+    outcome = pdf_engine._authenticate_source(tmp_path / "source.pdf", ("candidate",))
+
+    assert calls == ["", "candidate"]
+    assert probe_pdf.closed
+    assert opened_pdf.closed
+    assert outcome.pdf is None
+    assert outcome.attempts == 1
     assert outcome.result is not None
     assert outcome.result.status is FileStatus.ALREADY_UNLOCKED
 
@@ -360,6 +413,45 @@ def test_existing_destination_is_reported_before_authentication(
     assert source.read_bytes() == b"source"
 
 
+def test_missing_source_returns_safe_io_error(tmp_path: Path) -> None:
+    output_directory = tmp_path / "output"
+    output_directory.mkdir()
+
+    result = unlock_pdf(
+        tmp_path / "missing.pdf",
+        output_directory,
+        ("candidate",),
+    )
+
+    assert result.status is FileStatus.IO_ERROR
+    assert result.destination is None
+    assert "missing.pdf" not in (result.error or "")
+    assert list(output_directory.iterdir()) == []
+
+
+def test_destination_symlink_is_rejected_by_engine(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.pdf"
+    source.write_bytes(b"source")
+    output_directory = tmp_path / "output"
+    output_directory.mkdir()
+    target = tmp_path / "target.pdf"
+    target.write_bytes(b"target")
+    destination = output_directory / source.name
+
+    try:
+        destination.symlink_to(target)
+    except OSError as error:
+        pytest.skip(f"Symlink creation is unavailable: {error}")
+
+    result = unlock_pdf(source, output_directory, ("candidate",))
+
+    assert result.status is FileStatus.NAME_COLLISION
+    assert result.destination is None
+    assert target.read_bytes() == b"target"
+
+
 def test_source_destination_alias_is_rejected_before_authentication(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -411,6 +503,71 @@ def test_save_failure_returns_safe_io_error_and_cleans_temporary_output(
     assert "private output path" not in (result.error or "")
     assert pdf.closed
     assert list(output_directory.iterdir()) == []
+
+
+def test_pikepdf_save_error_returns_io_error_and_cleans_temporary_output(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = tmp_path / "source.pdf"
+    source.write_bytes(b"source")
+    output_directory = tmp_path / "output"
+    output_directory.mkdir()
+    pdf = FakePdf(
+        is_encrypted=True,
+        save_error=pikepdf.PikepdfError("private provider error"),
+    )
+    monkeypatch.setattr(
+        pdf_engine,
+        "_authenticate_source",
+        lambda _source, _passwords: pdf_engine._AuthenticationOutcome(
+            pdf=pdf,
+            result=None,
+            attempts=1,
+        ),
+    )
+
+    result = unlock_pdf(source, output_directory, ("candidate",))
+
+    assert result.status is FileStatus.IO_ERROR
+    assert result.destination is None
+    assert "private provider error" not in (result.error or "")
+    assert pdf.closed
+    assert list(output_directory.iterdir()) == []
+
+
+def test_temporary_cleanup_failure_is_reported_and_leaves_no_final_output(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = tmp_path / "source.pdf"
+    source.write_bytes(b"source")
+    output_directory = tmp_path / "output"
+    output_directory.mkdir()
+    pdf = FakePdf(is_encrypted=True, save_error=OSError("write failed"))
+
+    def authenticated(_source: Path, _passwords: tuple[str, ...]) -> object:
+        return pdf_engine._AuthenticationOutcome(pdf=pdf, result=None, attempts=1)
+
+    def fail_cleanup(_temporary: Path) -> None:
+        raise PermissionError("private temporary path")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pdf_engine, "_authenticate_source", authenticated)
+        patch.setattr(
+            pdf_engine.output_service,
+            "cleanup_temporary_output",
+            fail_cleanup,
+        )
+        result = unlock_pdf(source, output_directory, ("candidate",))
+
+    assert result.status is FileStatus.IO_ERROR
+    assert result.error == "Unable to clean up temporary output."
+    assert pdf.closed
+    temporary_files = list(output_directory.iterdir())
+    assert len(temporary_files) == 1
+    assert temporary_files[0].name.startswith(".pdf-unlocker-")
+    pdf_engine.output_service.cleanup_temporary_output(temporary_files[0])
 
 
 def test_verification_failure_publishes_nothing_and_hides_error(
@@ -547,4 +704,26 @@ def test_verify_output_rejects_encrypted_file(tmp_path: Path) -> None:
     _write_pdf(output, page_count=1, encrypted=True)
 
     with pytest.raises(pdf_engine.OutputVerificationError):
+        pdf_engine._verify_output(output, 1)
+
+
+def test_verify_output_rejects_encrypted_file_with_empty_password(
+    tmp_path: Path,
+) -> None:
+    output = tmp_path / "encrypted-empty-password.pdf"
+    with pikepdf.Pdf.new() as pdf:
+        pdf.add_blank_page()
+        pdf.save(
+            output,
+            encryption=pikepdf.Encryption(
+                owner="test-owner",
+                user="",
+                R=6,
+            ),
+        )
+
+    with pytest.raises(
+        pdf_engine.OutputVerificationError,
+        match="still encrypted",
+    ):
         pdf_engine._verify_output(output, 1)

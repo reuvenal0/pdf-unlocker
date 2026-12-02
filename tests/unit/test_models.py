@@ -98,6 +98,16 @@ def test_processing_result_attempts_default_to_zero(tmp_path: Path) -> None:
     assert result.attempts == 0
 
 
+def test_processing_result_rejects_negative_attempt_count(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="attempts"):
+        ProcessingResult(
+            source=tmp_path / "source.pdf",
+            destination=None,
+            status=FileStatus.WRONG_PASSWORD,
+            attempts=-1,
+        )
+
+
 def test_processing_result_is_frozen_and_slotted(tmp_path: Path) -> None:
     result = ProcessingResult(
         source=tmp_path / "source.pdf",
