@@ -33,5 +33,100 @@ An Ubuntu CI run failed during pytest-qt initialization because
 `libEGL.so.1` was unavailable when importing `PySide6.QtGui`. The workflow now
 installs Ubuntu's `libegl1` and `libgl1` packages and sets
 `QT_QPA_PLATFORM=offscreen` for headless testing. It retains all validation
-steps on Ubuntu/Python 3.12. The fix is pending a remote GitHub Actions rerun;
-success has not yet been verified.
+steps on Ubuntu/Python 3.12. The M1 branch's push and pull-request CI runs
+subsequently passed on Ubuntu.
+
+## M1.1 — Domain Models and Engine Contracts
+
+**Status:** Complete.
+
+M1.1 establishes the typed file status enum, immutable slotted processing result,
+and `unlock_pdf` engine contract. An `UNLOCKED` result requires a destination,
+attempt counts cannot be negative, and error text is excluded from the result's
+representation. Error messages must be controlled and sanitized; the model
+cannot validate their contents, so the PDF engine maps exceptions to safe
+messages before constructing results.
+
+### Local validation at the M1.1 checkpoint
+
+| Check | Result |
+|---|---|
+| `python -m pytest tests/unit/test_models.py tests/unit/test_pdf_engine.py` | 12 passed |
+| `python -m pytest --cov=pdf_unlocker --cov-report=term-missing` | 18 passed; 93% total coverage |
+| `python -m ruff check .` | Passed |
+| `python -m ruff format --check .` | Passed |
+| `python -m mypy src` | Passed |
+
+## M1.2 — PDF Authentication
+
+**Status:** Complete.
+
+The engine detects unencrypted inputs, tries distinct candidate passwords in
+order without normalization, stops at first success, and distinguishes wrong
+password, malformed PDF, unsupported encryption, and I/O failures. Results use
+controlled messages and do not contain candidate passwords or raw provider
+exception text.
+
+## M1.3 — Safe Output Generation
+
+**Status:** Complete.
+
+Output is written to an unpredictable temporary file in the destination
+directory, with restrictive permissions where supported. Publication uses
+same-directory `os.link` as an atomic no-clobber operation. Source/destination
+aliases and destination symlinks are rejected; unsupported hard-link
+publication fails safely without a weaker overwrite fallback.
+
+## M1.4 — Output Verification and Error Handling
+
+**Status:** Complete.
+
+Before publication, output is reopened without a password and verified as
+nonempty, unencrypted, and having the source page count. Expected input,
+verification, and I/O errors return structured statuses with controlled text.
+Temporary files are cleaned on failure paths; unrelated programming errors are
+not swallowed.
+
+## M1.5 — Integration Tests and Security Review
+
+**Status:** Complete.
+
+Integration tests generate PDFs programmatically and cover legacy R=2/R=3,
+AES-128, AES-256, empty/Unicode/whitespace passwords, ordered attempts,
+wrong-password and corrupt-input failures, existing/racing destinations,
+verification/write failures, output reopening, and source hashes. The security
+review confirmed that original files remain unchanged, no existing destination
+is overwritten, only verified outputs are published, and password/provider
+error text is not returned or logged.
+
+### Limitations
+
+- Filesystems that do not support hard links, or deny their use, return a safe
+  I/O failure; there is no non-atomic fallback.
+- Temporary-file access restrictions are platform-dependent. Windows ACLs are
+  inherited from the output directory; no custom Windows ACL is set.
+- Rewriting a digitally signed PDF may invalidate its signature. The engine
+  does not claim byte-for-byte or full semantic equivalence.
+- Unsupported-encryption classification uses recognized QPDF error text
+  markers because the installed pikepdf API provides no dedicated exception
+  type for that case.
+- Validation was run locally on Windows/Python 3.12.10 with pikepdf 10.18.3.
+  macOS runs remain unverified. Ubuntu/Python 3.12 GitHub Actions CI passed on
+  the final M1 implementation.
+
+### Final local validation
+
+All commands below ran in the project `.venv` with Python 3.12.10.
+
+| Check | Result |
+|---|---|
+| `python -m pytest --cov=pdf_unlocker.core --cov-report=term-missing` | 75 passed; 98% core coverage |
+| `python -m pytest --cov=pdf_unlocker --cov-report=term-missing` | 75 passed; 97% overall coverage |
+| `python -m ruff check .` | Passed |
+| `python -m ruff format --check .` | Passed |
+| `python -m mypy src` | Passed |
+
+Final review added regression coverage for nonnegative attempt counts,
+destination/source resolution failures, temporary-file cleanup after descriptor
+close failure, authentication I/O failures, output cleanup errors, and
+verification of encrypted output even when its user password is empty.
