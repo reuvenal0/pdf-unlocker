@@ -24,6 +24,37 @@ installation completed without bypassing the declared `>=3.12,<3.13` requirement
 | `python -m ruff check .` | Passed |
 | `python -m ruff format --check .` | Passed |
 | `python -m mypy src` | Passed |
+
+## M1.2 — PDF Authentication
+
+**Status:** Complete.
+
+The engine now detects unencrypted inputs, checks unique candidate passwords in
+order without normalization, stops on the first successful authentication, and
+classifies wrong passwords, malformed PDFs, unsupported encryption, and I/O
+failures with controlled messages. Password values and provider exception text
+are not included in results.
+
+## M1.3 — Safe Output Generation
+
+**Status:** Complete.
+
+The engine writes to a restrictive temporary file in the output directory and
+publishes with same-directory `os.link`, which fails rather than overwriting an
+existing destination. Source aliases and destination symlinks are rejected.
+Temporary files are cleaned on expected output failures. Output verification
+and final error handling remain M1.4.
+
+### Local validation at the M1.3 checkpoint
+
+All commands below ran in the project `.venv` with Python 3.12.10.
+
+| Check | Result |
+|---|---|
+| `python -m pytest` | 41 passed |
+| `python -m ruff check .` | Passed |
+| `python -m ruff format --check .` | Passed |
+| `python -m mypy src` | Passed |
 | `python -m pytest` | 6 passed |
 | `python -m pytest --cov=pdf_unlocker --cov-report=term-missing` | 6 passed; 80% coverage |
 
