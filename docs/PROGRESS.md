@@ -33,8 +33,8 @@ An Ubuntu CI run failed during pytest-qt initialization because
 `libEGL.so.1` was unavailable when importing `PySide6.QtGui`. The workflow now
 installs Ubuntu's `libegl1` and `libgl1` packages and sets
 `QT_QPA_PLATFORM=offscreen` for headless testing. It retains all validation
-steps on Ubuntu/Python 3.12. The fix is pending a remote GitHub Actions rerun;
-success has not yet been verified.
+steps on Ubuntu/Python 3.12. The M1 branch's push and pull-request CI runs
+subsequently passed on Ubuntu.
 
 ## M1.1 — Domain Models and Engine Contracts
 
@@ -111,7 +111,8 @@ error text is not returned or logged.
   markers because the installed pikepdf API provides no dedicated exception
   type for that case.
 - Validation was run locally on Windows/Python 3.12.10 with pikepdf 10.18.3.
-  macOS/Linux runs and the pending remote Ubuntu CI rerun remain unverified.
+  macOS runs remain unverified. Ubuntu/Python 3.12 GitHub Actions CI passed on
+  the final M1 implementation.
 
 ### Final local validation
 
