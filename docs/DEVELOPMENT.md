@@ -23,6 +23,16 @@ python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
 ```
 
+On Ubuntu, install the Qt runtime libraries required by PySide6:
+
+```bash
+sudo apt-get update
+sudo apt-get install --yes libegl1 libgl1
+```
+
+For headless test runs, set `QT_QPA_PLATFORM=offscreen` (CI sets this
+automatically).
+
 ## Run and validate
 
 ```powershell
