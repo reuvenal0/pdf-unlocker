@@ -20,6 +20,10 @@ class _AuthenticationOutcome:
     attempts: int
 
 
+class OutputVerificationError(Exception):
+    """A generated PDF did not pass the required output checks."""
+
+
 def _open_pdf(source: Path, password: str) -> pikepdf.Pdf:
     import pikepdf
 
@@ -148,6 +152,27 @@ def _pdf_error_message(error: Exception) -> str:
     return "The PDF is invalid or could not be parsed."
 
 
+def _verify_output(output: Path, expected_page_count: int) -> None:
+    import pikepdf
+
+    try:
+        if output.stat().st_size == 0:
+            raise OutputVerificationError("The generated PDF is empty.")
+        with _open_pdf(output, "") as pdf:
+            if pdf.is_encrypted:
+                raise OutputVerificationError("The generated PDF is still encrypted.")
+            if len(pdf.pages) != expected_page_count:
+                raise OutputVerificationError(
+                    "The generated PDF has an unexpected page count."
+                )
+    except OutputVerificationError:
+        raise
+    except (OSError, pikepdf.PikepdfError):
+        raise OutputVerificationError(
+            "The generated PDF could not be verified."
+        ) from None
+
+
 def unlock_pdf(
     source: Path,
     output_directory: Path,
@@ -197,8 +222,11 @@ def unlock_pdf(
     result: ProcessingResult | None = None
     try:
         with authentication.pdf as pdf:
+            expected_page_count = len(pdf.pages)
             temporary = output_service.create_temporary_output(output_directory)
             pdf.save(temporary, encryption=False)
+        assert temporary is not None
+        _verify_output(temporary, expected_page_count)
         output_service.publish_output(temporary, destination)
         result = ProcessingResult(
             source=source,
@@ -214,9 +242,16 @@ def unlock_pdf(
             attempts=authentication.attempts,
             error="An output file with this name already exists.",
         )
+    except OutputVerificationError:
+        result = ProcessingResult(
+            source=source,
+            destination=None,
+            status=FileStatus.VERIFICATION_FAILED,
+            attempts=authentication.attempts,
+            error="The generated PDF failed verification.",
+        )
     except (
         OSError,
-        pikepdf.PikepdfError,
         output_service.SourceDestinationAliasError,
         output_service.UnsafeDestinationError,
     ):
@@ -226,6 +261,20 @@ def unlock_pdf(
             status=FileStatus.IO_ERROR,
             attempts=authentication.attempts,
             error="Unable to create the output PDF.",
+        )
+    except pikepdf.PikepdfError:
+        result = ProcessingResult(
+            source=source,
+            destination=None,
+            status=(
+                FileStatus.INVALID_PDF if temporary is None else FileStatus.IO_ERROR
+            ),
+            attempts=authentication.attempts,
+            error=(
+                "The PDF is invalid or could not be parsed."
+                if temporary is None
+                else "Unable to create the output PDF."
+            ),
         )
     finally:
         if temporary is not None:

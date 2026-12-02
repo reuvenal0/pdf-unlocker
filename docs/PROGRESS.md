@@ -25,6 +25,26 @@ installation completed without bypassing the declared `>=3.12,<3.13` requirement
 | `python -m ruff format --check .` | Passed |
 | `python -m mypy src` | Passed |
 
+## M1.4 — Output Verification and Error Handling
+
+**Status:** Complete.
+
+Outputs are reopened without a password before publication and must be nonempty,
+unencrypted, and have the source page count. Verification, parse, and I/O
+failures return controlled messages; failures clean temporary output, and only
+verified files are published.
+
+### Local validation at the M1.4 checkpoint
+
+All commands below ran in the project `.venv` with Python 3.12.10.
+
+| Check | Result |
+|---|---|
+| `python -m pytest tests/unit -q` | 48 passed |
+| `python -m ruff check .` | Passed |
+| `python -m ruff format --check .` | Passed |
+| `python -m mypy src` | Passed |
+
 ## M1.2 — PDF Authentication
 
 **Status:** Complete.

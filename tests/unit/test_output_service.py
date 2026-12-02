@@ -136,3 +136,31 @@ def test_publish_output_does_not_overwrite_concurrent_destination(
 
     assert destination.read_bytes() == b"concurrent output"
     assert temporary.exists()
+
+
+def test_publish_cleanup_failure_rolls_back_published_destination(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    temporary = tmp_path / ".pdf-unlocker-temp"
+    destination = tmp_path / "destination.pdf"
+    temporary.write_bytes(b"complete output")
+    original_unlink = Path.unlink
+
+    def fail_temporary_unlink(
+        path: Path,
+        *,
+        missing_ok: bool = False,
+    ) -> None:
+        if path == temporary:
+            raise PermissionError("private temporary path")
+        original_unlink(path, missing_ok=missing_ok)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", fail_temporary_unlink)
+        with pytest.raises(output_service.TemporaryOutputCleanupError):
+            output_service.publish_output(temporary, destination)
+
+    assert not destination.exists()
+    assert temporary.exists()
+    output_service.cleanup_temporary_output(temporary)
