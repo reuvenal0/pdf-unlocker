@@ -177,8 +177,26 @@ def unlock_pdf(
     source: Path,
     output_directory: Path,
     passwords: tuple[str, ...],
+    *,
+    destination: Path | None = None,
 ) -> ProcessingResult:
-    destination = output_directory / source.name
+    destination = destination or output_directory / source.name
+
+    try:
+        if destination.parent.resolve() != output_directory.resolve():
+            return ProcessingResult(
+                source=source,
+                destination=None,
+                status=FileStatus.NAME_COLLISION,
+                error="The output path must be inside the output folder.",
+            )
+    except (OSError, RuntimeError):
+        return ProcessingResult(
+            source=source,
+            destination=None,
+            status=FileStatus.IO_ERROR,
+            error="Unable to prepare the output location.",
+        )
 
     try:
         output_service.validate_destination(source, destination)
