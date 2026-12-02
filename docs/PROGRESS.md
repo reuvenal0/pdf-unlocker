@@ -164,3 +164,40 @@ per-file output-directory failures. Cancellation remains cooperative and does
 not interrupt an active pikepdf operation. A destination created concurrently
 after name allocation returns a safe `OUTPUT_EXISTS` result. M2 changes have
 only been validated locally; no M2 CI run has been triggered.
+
+## M3 — Desktop GUI
+
+**Status:** Complete.
+
+Added a PySide6 main window with native file, folder, and output-directory
+dialogs; local-file/folder drag and drop; a discovery-backed file table with
+per-item and multi-select removal; optional recursive scanning; and form
+validation. Password rows are masked by default and can be added, edited,
+shown, hidden, and removed. Password fields clear on window close and are not
+stored in settings. The theme selector applies light and dark palettes or
+follows Qt's system appearance integration. `QSettings` stores only the theme,
+recursive-scan preference, and window geometry. A packaged SVG application
+icon is set on the window.
+
+The interface launches and validates inputs, but does not yet execute PDF
+processing: the Unlock action states that processing is not available until M4.
+Background workers, progress updates, cancellation, and output opening remain
+outside M3.
+
+### M3 local validation
+
+All checks ran on Windows with Python 3.12.10 and PySide6/Qt 6.12.1.
+
+| Check | Result |
+|---|---|
+| `python -m pytest --cov=pdf_unlocker --cov-report=term-missing` | 117 passed; 93% overall coverage |
+| `ruff check .` | Passed |
+| `ruff format --check .` | Passed |
+| `mypy src` | Passed |
+| Offscreen application startup/shutdown smoke test | Passed |
+
+GUI tests cover file/folder selection, recursive discovery, drag and drop,
+output-directory selection, validation, password visibility/editing/removal,
+theme changes, and non-secret settings persistence. The M3 branch has not been
+pushed, so no M3 GitHub Actions run has been triggered. macOS and Linux GUI
+behavior remain unverified in this milestone.
