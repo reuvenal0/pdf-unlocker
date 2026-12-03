@@ -20,3 +20,10 @@ back to the GUI thread. A thread-safe cancellation token is checked at safe
 boundaries in batch processing and PDF handling; active pikepdf calls are not
 interrupted. The worker releases its password tuple on exit, while the GUI
 clears the password fields and their undo history when entries are removed.
+
+The PyInstaller spec packages the application resources, Qt imports and
+platform plugins, pikepdf native dependencies, and a build-environment-specific
+third-party notice. The build helper generates Windows/macOS icons and runs a
+packaged smoke mode that initializes the main window and performs a synthetic
+PDF unlock before publishing the artifact. The smoke mode creates all test
+files and passwords in a temporary directory.
