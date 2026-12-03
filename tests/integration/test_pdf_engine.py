@@ -48,6 +48,82 @@ def _assert_unencrypted_output(path: Path, expected_pages: int = 2) -> None:
         assert len(pdf.pages) == expected_pages
 
 
+def test_unlock_preserves_bookmark_attachment_metadata_and_form(tmp_path: Path) -> None:
+    source = tmp_path / "with-features.pdf"
+    output = tmp_path / "output"
+    output.mkdir()
+    title = "Synthetic PDF features"
+    with pikepdf.Pdf.new() as pdf:
+        page = pdf.add_blank_page()
+        with pdf.open_metadata() as metadata:
+            metadata["dc:title"] = title
+        with pdf.open_outline() as outline:
+            outline.root.append(pikepdf.OutlineItem("First page", 0))
+        pdf.attachments["sample.txt"] = b"synthetic attachment"
+        field = pdf.make_indirect(
+            pikepdf.Dictionary(
+                Type=pikepdf.Name.Annot,
+                Subtype=pikepdf.Name.Widget,
+                FT=pikepdf.Name.Tx,
+                T="Example field",
+                V="Example value",
+                Rect=pikepdf.Array([20, 20, 120, 40]),
+                P=page.obj,
+            )
+        )
+        page.obj.Annots = pikepdf.Array([field])
+        pdf.Root.AcroForm = pikepdf.Dictionary(Fields=pikepdf.Array([field]))
+        pdf.save(
+            source,
+            encryption=pikepdf.Encryption(owner="owner", user="example", R=6),
+        )
+    original = _sha256(source)
+
+    result = unlock_pdf(source, output, ("example",))
+
+    assert result.status is FileStatus.UNLOCKED
+    assert result.destination is not None
+    assert _sha256(source) == original
+    with pikepdf.Pdf.open(result.destination) as pdf:
+        assert not pdf.is_encrypted
+        assert len(pdf.pages) == 1
+        with pdf.open_metadata() as metadata:
+            assert metadata["dc:title"] == title
+        with pdf.open_outline() as outline:
+            assert outline.root[0].title == "First page"
+            assert outline.root[0].destination[0].objgen == pdf.pages[0].obj.objgen
+        assert (
+            pdf.attachments["sample.txt"].get_file().read_bytes()
+            == b"synthetic attachment"
+        )
+        field = pdf.Root.AcroForm.Fields[0]
+        assert str(field.T) == "Example field"
+        assert str(field.V) == "Example value"
+        assert pdf.pages[0].obj.Annots[0].objgen == field.objgen
+
+
+def test_cleanup_warning_preserves_successful_output(
+    tmp_path: Path, monkeypatch
+) -> None:
+    source = tmp_path / "source.pdf"
+    _write_pdf(source, password="example")
+    output = tmp_path / "output"
+    output.mkdir()
+
+    def fail_cleanup(_path):
+        raise OSError("private filesystem error")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(output_service, "cleanup_temporary_output", fail_cleanup)
+        result = unlock_pdf(source, output, ("example",))
+
+    assert result.status is FileStatus.UNLOCKED
+    assert result.warning == "Unable to remove the temporary output file."
+    assert result.destination == output / source.name
+    _assert_unencrypted_output(result.destination)
+    assert len(list(output.glob(".pdf-unlocker-*.tmp"))) == 1
+
+
 @pytest.mark.parametrize(
     ("revision", "aes"),
     [(2, False), (3, False), (4, True), (6, True)],

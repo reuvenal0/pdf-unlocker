@@ -113,7 +113,7 @@ def test_validate_destination_handles_resolution_loops(
         output_service.validate_destination(source, destination)
 
 
-def test_publish_output_uses_hard_link_and_removes_temporary_file(
+def test_publish_output_uses_hard_link_and_leaves_cleanup_to_caller(
     tmp_path: Path,
 ) -> None:
     temporary = tmp_path / ".pdf-unlocker-temp"
@@ -123,7 +123,7 @@ def test_publish_output_uses_hard_link_and_removes_temporary_file(
     output_service.publish_output(temporary, destination)
 
     assert destination.read_bytes() == b"complete output"
-    assert not temporary.exists()
+    assert temporary.samefile(destination)
 
 
 def test_publish_output_never_overwrites_existing_destination(
@@ -168,7 +168,7 @@ def test_publish_output_does_not_overwrite_concurrent_destination(
     assert temporary.exists()
 
 
-def test_publish_cleanup_failure_rolls_back_published_destination(
+def test_cleanup_failure_never_unlinks_published_destination(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -177,21 +177,26 @@ def test_publish_cleanup_failure_rolls_back_published_destination(
     temporary.write_bytes(b"complete output")
     original_unlink = Path.unlink
 
+    unlinks: list[Path] = []
+
     def fail_temporary_unlink(
         path: Path,
         *,
         missing_ok: bool = False,
     ) -> None:
+        unlinks.append(path)
         if path == temporary:
             raise PermissionError("private temporary path")
         original_unlink(path, missing_ok=missing_ok)
 
     with monkeypatch.context() as patch:
         patch.setattr(Path, "unlink", fail_temporary_unlink)
-        with pytest.raises(output_service.TemporaryOutputCleanupError):
-            output_service.publish_output(temporary, destination)
+        output_service.publish_output(temporary, destination)
+        with pytest.raises(PermissionError):
+            output_service.cleanup_temporary_output(temporary)
 
-    assert not destination.exists()
+    assert unlinks == [temporary]
+    assert destination.read_bytes() == b"complete output"
     assert temporary.exists()
     output_service.cleanup_temporary_output(temporary)
 

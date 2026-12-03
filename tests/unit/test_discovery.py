@@ -1,5 +1,8 @@
 """Tests for deterministic, Qt-independent PDF discovery."""
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -7,6 +10,43 @@ import pytest
 
 from pdf_unlocker.core import discovery
 from pdf_unlocker.models import FileStatus
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows directory junctions")
+def test_discovery_does_not_follow_junctions(tmp_path: Path) -> None:
+    selected = tmp_path / "selected"
+    outside = tmp_path / "outside"
+    selected.mkdir()
+    outside.mkdir()
+    local = selected / "local.pdf"
+    local.touch()
+    (outside / "outside.pdf").touch()
+    external_link = selected / "external"
+    cycle = selected / "cycle"
+    try:
+        for link, target in ((external_link, outside), (cycle, selected)):
+            subprocess.run(
+                [
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-Command",
+                    "New-Item -ErrorAction Stop -ItemType Junction "
+                    "-Path $env:PDF_TEST_LINK -Target $env:PDF_TEST_TARGET | Out-Null",
+                ],
+                env=dict(
+                    os.environ, PDF_TEST_LINK=str(link), PDF_TEST_TARGET=str(target)
+                ),
+                check=True,
+                timeout=15,
+            )
+        assert discovery.discover_pdfs((selected,), recursive=True).files == (local,)
+        direct = discovery.discover_pdfs((external_link, cycle), recursive=True)
+        assert direct.files == ()
+        assert [error.source for error in direct.errors] == [external_link, cycle]
+    finally:
+        for link in (external_link, cycle):
+            if link.is_junction():
+                link.rmdir()
 
 
 def test_discovery_handles_mixed_inputs_and_optional_recursion(

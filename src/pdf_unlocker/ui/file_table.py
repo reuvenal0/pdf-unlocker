@@ -1,216 +1,299 @@
-"""File list widget backed by the Qt-independent discovery service."""
-
-from __future__ import annotations
+"""Display an asynchronously discovered selection of PDFs."""
 
 import os
-from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import (
+    QLocale,
+    QModelIndex,
+    QObject,
+    QPersistentModelIndex,
+    QRunnable,
+    Qt,
+    QThreadPool,
+    Signal,
+    Slot,
+)
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
     QHeaderView,
     QPushButton,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTableWidget,
     QTableWidgetItem,
     QWidget,
 )
 
-from pdf_unlocker.core.discovery import discover_pdfs
-from pdf_unlocker.models import FileStatus
+from pdf_unlocker.core.discovery import DiscoveredFile, DiscoveryResult, discover_pdfs
+from pdf_unlocker.models import FileStatus, ProcessingResult
+
+_WARNING_ROLE = Qt.ItemDataRole.UserRole + 1
 
 
-@dataclass(frozen=True, slots=True)
-class _FileRow:
-    path: Path
-    status: FileStatus
-    error: str | None = None
-    processable: bool = True
+class _StatusDelegate(QStyledItemDelegate):
+    """Keep status text semantic and recolor it from the current theme."""
+
+    def initStyleOption(
+        self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex
+    ) -> None:
+        super().initStyleOption(option, index)
+        status = index.data(Qt.ItemDataRole.UserRole)
+        palette = option.palette
+        dark = palette.color(QPalette.ColorRole.Window).lightness() < 128
+        if index.data(_WARNING_ROLE):
+            color = QColor("#f4c57c" if dark else "#885215")
+        elif status in (FileStatus.UNLOCKED, FileStatus.ALREADY_UNLOCKED):
+            color = QColor("#8bddb8" if dark else "#146547")
+        elif status == FileStatus.PROCESSING:
+            color = palette.color(QPalette.ColorRole.Link)
+        elif status in (FileStatus.PENDING, FileStatus.CANCELLED):
+            color = palette.color(QPalette.ColorRole.PlaceholderText)
+        else:
+            color = palette.color(QPalette.ColorRole.BrightText)
+        palette.setColor(QPalette.ColorRole.Text, color)
+        option.palette = palette
 
 
-def _path_key(path: Path) -> str:
-    try:
-        resolved = path.resolve(strict=False)
-    except (OSError, RuntimeError):
-        resolved = path.absolute()
-    return os.path.normcase(str(resolved))
+class _ScanSignals(QObject):
+    completed = Signal(int, object)
+
+
+class _Scan(QRunnable):
+    def __init__(self, generation: int, inputs: tuple[Path, ...], recursive: bool):
+        super().__init__()
+        self.generation = generation
+        self.inputs = inputs
+        self.recursive = recursive
+        self.signals = _ScanSignals()
+
+    def run(self) -> None:
+        try:
+            result = discover_pdfs(self.inputs, recursive=self.recursive)
+        except Exception:
+            result = DiscoveryResult(
+                (),
+                tuple(
+                    ProcessingResult(
+                        source=path,
+                        destination=None,
+                        status=FileStatus.IO_ERROR,
+                        error="Unable to scan the selected input.",
+                    )
+                    for path in self.inputs
+                ),
+            )
+        self.signals.completed.emit(self.generation, result)
 
 
 class FileTableWidget(QTableWidget):
-    """Show discovered inputs and isolated discovery errors."""
+    """Show the exact selection and discovery errors that a batch will receive."""
+
+    selection_changed = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(0, 4, parent)
+        super().__init__(0, 5, parent)
         self.setObjectName("fileTable")
-        self.setHorizontalHeaderLabels(["File name", "Size", "Status", ""])
+        self.setAccessibleName("Document queue")
+        self.setHorizontalHeaderLabels(["File name", "Size", "Status", "Output", ""])
         self.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
+        self.setTabKeyNavigation(False)
         self.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.setAlternatingRowColors(True)
+        self.setShowGrid(False)
+        self.setWordWrap(False)
         self.verticalHeader().setVisible(False)
-        self.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.horizontalHeader().setSectionResizeMode(
-            1, QHeaderView.ResizeMode.ResizeToContents
+        self.verticalHeader().setDefaultSectionSize(38)
+        self.setItemDelegateForColumn(2, _StatusDelegate(self))
+        header = self.horizontalHeader()
+        header.setDefaultAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         )
-        self.horizontalHeader().setSectionResizeMode(
-            2, QHeaderView.ResizeMode.ResizeToContents
-        )
-        self.horizontalHeader().setSectionResizeMode(
-            3, QHeaderView.ResizeMode.ResizeToContents
-        )
+        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for column, width in ((2, 128), (3, 104)):
+            header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
+            self.setColumnWidth(column, width)
+        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        self.setColumnWidth(4, 38)
         self.setMinimumHeight(150)
 
         self._inputs: list[Path] = []
-        self._excluded: set[str] = set()
+        self._excluded: set[Path] = set()
         self._recursive = False
-        self._valid_keys: set[str] = set()
-        self._row_by_key: dict[str, int] = {}
-        self._path_by_key: dict[str, Path] = {}
-        self._statuses: dict[str, tuple[FileStatus, str | None]] = {}
-        self._listed_paths: tuple[Path, ...] = ()
+        self._generation = 0
+        self._scan_running = False
+        self._scanning = False
+        self._paths: list[Path] = []
+        self._row_by_path: dict[Path, int] = {}
+        self._files: dict[Path, DiscoveredFile] = {}
+        self._errors: dict[Path, ProcessingResult] = {}
+        self._results: dict[Path, ProcessingResult] = {}
+
+    @property
+    def is_scanning(self) -> bool:
+        return self._scanning
+
+    @property
+    def has_inputs(self) -> bool:
+        return bool(self._inputs)
 
     @property
     def valid_input_count(self) -> int:
-        return len(self._valid_keys)
+        return len(self._files)
 
     @property
     def input_paths(self) -> tuple[Path, ...]:
-        return self._listed_paths
+        return tuple(self._paths)
+
+    def snapshot(self) -> DiscoveryResult:
+        return DiscoveryResult(
+            tuple(self._files.values()), tuple(self._errors.values())
+        )
 
     def add_inputs(self, paths: list[Path], *, recursive: bool) -> None:
-        self._inputs.extend(paths)
-        for path in paths:
-            self._excluded.discard(_path_key(path))
+        paths = [Path(os.path.abspath(path)) for path in paths]
+        self._inputs = list(dict.fromkeys([*self._inputs, *paths]))
+        self._excluded.difference_update(paths)
         self._recursive = recursive
-        self._refresh()
+        self._request_scan()
 
     def set_recursive(self, recursive: bool) -> None:
         self._recursive = recursive
-        self._refresh()
+        self._request_scan()
 
     def clear_inputs(self) -> None:
+        self._generation += 1
+        self._scanning = False
         self._inputs.clear()
         self._excluded.clear()
-        self._valid_keys.clear()
-        self._row_by_key.clear()
-        self._path_by_key.clear()
-        self._statuses.clear()
-        self._listed_paths = ()
-        self.setRowCount(0)
+        self._results.clear()
+        self._replace_rows(DiscoveryResult((), ()))
+        self.selection_changed.emit()
 
     def remove_selected(self) -> None:
-        rows = {index.row() for index in self.selectionModel().selectedRows()}
-        for row in rows:
-            item = self.item(row, 0)
-            if item is not None:
-                path = Path(cast(str, item.data(Qt.ItemDataRole.UserRole)))
-                self._excluded.add(_path_key(path))
-        self._refresh()
+        self._remove_rows(
+            {index.row() for index in self.selectionModel().selectedRows()}
+        )
 
-    def _remove_path(self, path: Path) -> None:
-        self._excluded.add(_path_key(path))
-        self._refresh()
+    def _remove_rows(self, rows: set[int]) -> None:
+        for row in sorted(rows, reverse=True):
+            path = self._paths.pop(row)
+            self._excluded.add(path)
+            self._files.pop(path, None)
+            self._errors.pop(path, None)
+            self._results.pop(path, None)
+            self.removeRow(row)
+        self._row_by_path = {path: row for row, path in enumerate(self._paths)}
+        self.selection_changed.emit()
 
-    def set_status(
-        self,
-        path: Path,
-        status: FileStatus,
-        error: str | None = None,
-    ) -> None:
-        key = _path_key(path)
-        row = self._row_by_key.get(key)
-        if row is None:
-            return
-        self._statuses[key] = (status, error)
-        self._display_status(row, path, status, error)
+    def set_status(self, path: Path, status: FileStatus) -> None:
+        self.set_result(ProcessingResult(path, None, status))
+
+    def set_result(self, result: ProcessingResult) -> None:
+        row = self._row_by_path.get(result.source)
+        if row is not None:
+            self._results[result.source] = result
+            self._display_result(row, result)
 
     def reset_statuses(self) -> None:
-        for key, row in self._row_by_key.items():
-            path = self._path_by_key[key]
-            self._statuses[key] = (FileStatus.PENDING, None)
-            self._display_status(row, path, FileStatus.PENDING, None)
+        for path in self._files:
+            self.set_status(path, FileStatus.PENDING)
 
     def reset_processing_statuses(self) -> None:
-        for key, row in self._row_by_key.items():
-            status, _error = self._statuses.get(key, (FileStatus.PENDING, None))
-            if status is FileStatus.PROCESSING:
-                path = self._path_by_key[key]
-                self._statuses[key] = (FileStatus.PENDING, None)
-                self._display_status(row, path, FileStatus.PENDING, None)
+        for path, result in self._results.items():
+            if result.status is FileStatus.PROCESSING:
+                self.set_status(path, FileStatus.PENDING)
 
-    def _refresh(self) -> None:
-        discovered = discover_pdfs(self._inputs, recursive=self._recursive)
-        rows = [
-            _FileRow(path, FileStatus.PENDING)
-            for path in discovered.files
-            if _path_key(path) not in self._excluded
-        ]
-        rows.extend(
-            _FileRow(result.source, result.status, result.error, processable=False)
-            for result in discovered.errors
-            if _path_key(result.source) not in self._excluded
+    def _request_scan(self) -> None:
+        self._generation += 1
+        self._scanning = bool(self._inputs)
+        if self._scanning and not self._scan_running:
+            self._start_scan()
+        self.selection_changed.emit()
+
+    def _start_scan(self) -> None:
+        self._scan_running = True
+        task = _Scan(self._generation, tuple(self._inputs), self._recursive)
+        task.signals.completed.connect(
+            self._scan_completed, Qt.ConnectionType.QueuedConnection
         )
-        self._listed_paths = tuple(row.path for row in rows)
+        QThreadPool.globalInstance().start(task)
 
-        self._valid_keys = {_path_key(row.path) for row in rows if row.processable}
-        self._statuses = {
-            key: value
-            for key, value in self._statuses.items()
-            if key in self._valid_keys
+    @Slot(int, object)
+    def _scan_completed(self, generation: int, result: DiscoveryResult) -> None:
+        self._scan_running = False
+        if generation != self._generation:
+            if self._scanning:
+                self._start_scan()
+            return
+        self._scanning = False
+        self._replace_rows(result)
+        self.selection_changed.emit()
+
+    def _replace_rows(self, discovery: DiscoveryResult) -> None:
+        self._files = {
+            entry.path: entry
+            for entry in discovery.entries
+            if entry.path not in self._excluded
         }
-        self._row_by_key.clear()
-        self._path_by_key.clear()
+        self._errors = {
+            error.source: error
+            for error in discovery.errors
+            if error.source not in self._excluded and error.source not in self._files
+        }
+        self._results = {
+            path: result
+            for path, result in self._results.items()
+            if path in self._files
+        }
+        self._paths = [*self._files, *self._errors]
+        self._row_by_path = {path: row for row, path in enumerate(self._paths)}
         self.setRowCount(0)
-        for file_row in rows:
-            row = self.rowCount()
-            self.insertRow(row)
-
-            name_item = QTableWidgetItem(file_row.path.name or str(file_row.path))
-            name_item.setData(Qt.ItemDataRole.UserRole, str(file_row.path))
-            tooltip = str(file_row.path)
-            if file_row.error:
-                tooltip = f"{tooltip}\n{file_row.error}"
-            name_item.setToolTip(tooltip)
-            self.setItem(row, 0, name_item)
-
-            try:
-                size = f"{file_row.path.stat().st_size:,} bytes"
-            except OSError:
-                size = "Unavailable"
-            size_item = QTableWidgetItem(size)
-            size_item.setToolTip(str(file_row.path))
-            self.setItem(row, 1, size_item)
-
-            key = _path_key(file_row.path)
-            if file_row.processable:
-                self._row_by_key[key] = row
-                self._path_by_key[key] = file_row.path
-                status, error = self._statuses.get(
-                    key,
-                    (file_row.status, file_row.error),
-                )
-                self._statuses[key] = (status, error)
-            else:
-                status, error = file_row.status, file_row.error
-            self._display_status(row, file_row.path, status, error)
-
-            remove_button = QPushButton("Remove")
-            remove_button.setAccessibleName(f"Remove {file_row.path.name}")
-            remove_button.clicked.connect(
-                lambda _checked=False, path=file_row.path: self._remove_path(path)
+        self.setRowCount(len(self._paths))
+        for row, path in enumerate(self._paths):
+            name = QTableWidgetItem(path.name or str(path))
+            name.setData(Qt.ItemDataRole.UserRole, str(path))
+            name.setToolTip(str(path))
+            self.setItem(row, 0, name)
+            entry = self._files.get(path)
+            size = QTableWidgetItem(
+                QLocale().formattedDataSize(entry.details.st_size) if entry else "—"
             )
-            self.setCellWidget(row, 3, remove_button)
+            if entry is not None:
+                size.setToolTip(f"{entry.details.st_size:,} bytes")
+            self.setItem(row, 1, size)
+            result = self._errors.get(path) or self._results.get(path)
+            self._display_result(
+                row, result or ProcessingResult(path, None, FileStatus.PENDING)
+            )
 
-    def _display_status(
-        self,
-        row: int,
-        path: Path,
-        status: FileStatus,
-        error: str | None,
-    ) -> None:
-        status_item = self.item(row, 2)
-        if status_item is None:
-            status_item = QTableWidgetItem()
-            self.setItem(row, 2, status_item)
-        status_item.setText(status.value.replace("_", " ").title())
-        status_item.setData(Qt.ItemDataRole.UserRole, status)
-        status_item.setToolTip(error or str(path))
+            remove = QPushButton("×")
+            remove.setObjectName("removeFileButton")
+            remove.setProperty("quiet", True)
+            remove.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            remove.setAccessibleName(f"Remove {path.name}")
+            remove.setToolTip(f"Remove {path.name}")
+            remove.clicked.connect(
+                lambda _checked=False, selected=path: self._remove_rows(
+                    {self._row_by_path[selected]}
+                )
+            )
+            self.setCellWidget(row, 4, remove)
+
+    def _display_result(self, row: int, result: ProcessingResult) -> None:
+        status = QTableWidgetItem(result.status.value.replace("_", " ").title())
+        status.setData(Qt.ItemDataRole.UserRole, result.status)
+        status.setData(_WARNING_ROLE, result.warning is not None)
+        if result.warning:
+            status.setText(f"{status.text()} (warning)")
+        details = [text for text in (result.error, result.warning) if text]
+        status.setToolTip(
+            "\n".join([status.text(), *(details or [str(result.source)])])
+        )
+        self.setItem(row, 2, status)
+        output = QTableWidgetItem(result.destination.name if result.destination else "")
+        if result.destination is not None:
+            output.setToolTip(str(result.destination))
+        self.setItem(row, 3, output)

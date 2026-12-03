@@ -28,6 +28,7 @@ htmlcov/
 .env
 .env.*
 !.env.example
+/last step.txt
 
 # Editors and operating systems
 .vscode/

@@ -37,6 +37,7 @@ class ProcessingResult:
     status: FileStatus
     attempts: int = 0
     error: str | None = field(default=None, repr=False)
+    warning: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if self.attempts < 0:
