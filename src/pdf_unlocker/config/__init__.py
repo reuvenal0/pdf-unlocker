@@ -1,0 +1,1 @@
+"""Non-secret application configuration."""

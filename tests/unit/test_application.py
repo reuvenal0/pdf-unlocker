@@ -7,6 +7,9 @@ import sys
 from pathlib import Path
 from typing import cast
 
+import pytest
+from PySide6.QtWidgets import QApplication
+
 import pdf_unlocker
 from pdf_unlocker.application import main
 
@@ -16,16 +19,29 @@ def test_package_metadata_is_available() -> None:
     assert pdf_unlocker.__version__
 
 
-def test_application_entry_point_is_non_interactive(capsys) -> None:
-    assert main() == 0
-    assert capsys.readouterr().out == (
-        f"PDF Unlocker {pdf_unlocker.__version__} (infrastructure milestone)\n"
-    )
+def test_application_entry_point_creates_and_runs_window(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class FakeWindow:
+        def __init__(self) -> None:
+            self.shown = False
+
+        def show(self) -> None:
+            self.shown = True
+
+    monkeypatch.setattr(QApplication, "exec", lambda _self: 23)
+    monkeypatch.setattr("pdf_unlocker.ui.main_window.MainWindow", FakeWindow)
+
+    assert main() == 23
 
 
-def test_module_entry_point_runs_without_pythonpath(tmp_path: Path) -> None:
+def test_module_entry_point_imports_without_launching_gui(tmp_path: Path) -> None:
     result = subprocess.run(
-        [sys.executable, "-m", "pdf_unlocker"],
+        [
+            sys.executable,
+            "-c",
+            "import pdf_unlocker.__main__; print(pdf_unlocker.__version__)",
+        ],
         capture_output=True,
         check=False,
         text=True,
@@ -33,9 +49,7 @@ def test_module_entry_point_runs_without_pythonpath(tmp_path: Path) -> None:
     )
 
     assert result.returncode == 0
-    assert result.stdout == (
-        f"PDF Unlocker {pdf_unlocker.__version__} (infrastructure milestone)\n"
-    )
+    assert result.stdout.strip() == pdf_unlocker.__version__
     assert result.stderr == ""
 
 
@@ -54,7 +68,7 @@ builtins.__import__ = guarded_import
 import pdf_unlocker
 from pdf_unlocker.application import main
 assert isinstance(pdf_unlocker.__version__, str)
-assert main() == 0
+assert callable(main)
 """
     result = subprocess.run(
         [sys.executable, "-c", import_guard],

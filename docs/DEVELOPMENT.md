@@ -23,6 +23,12 @@ python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
 ```
 
+Launch the desktop application with:
+
+```powershell
+python -m pdf_unlocker
+```
+
 On Ubuntu, install the Qt runtime libraries required by PySide6:
 
 ```bash
@@ -30,7 +36,7 @@ sudo apt-get update
 sudo apt-get install --yes libegl1 libgl1
 ```
 
-For headless test runs, set `QT_QPA_PLATFORM=offscreen` (CI sets this
+For headless GUI test runs, set `QT_QPA_PLATFORM=offscreen` (CI sets this
 automatically).
 
 ## Run and validate
@@ -46,5 +52,4 @@ pytest --cov=pdf_unlocker --cov-report=term-missing
 
 Ruff excludes the retained `unlock_pdfs.py` reference script from linting and
 formatting, and leaves the existing master implementation plan out of format
-checks. These files remain unchanged in M0. CI runs the project checks on Ubuntu
-with Python 3.12.
+checks. CI runs the project checks on Ubuntu with Python 3.12.
