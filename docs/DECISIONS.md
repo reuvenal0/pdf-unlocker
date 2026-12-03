@@ -4,6 +4,10 @@
 
 - Use Python 3.12, PySide6 for Qt Widgets, and pikepdf for PDF processing.
   Keep discovery, batch processing, and output publication independent of Qt.
+- Use one resizable workspace that reflows the existing Qt widgets as width
+  changes. Keep the header and batch actions visible above and below the
+  scrollable panels. Use a shared stylesheet with Light and Dark palettes and
+  follow the OS appearance in System mode.
 - Store only theme, recursive scanning preference, and window geometry.
   Keep passwords, input selections, and output paths in the current session.
 - Publish verified output with a hard link. Allocate numbered suffixes for

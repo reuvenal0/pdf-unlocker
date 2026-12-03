@@ -17,6 +17,10 @@ See [Release status](PROGRESS.md) for the latest test results and open work.
   macOS desktops and the Ubuntu 22.04 X11 baseline. Extract the package,
   launch the app, and unlock a synthetic PDF. Record the OS version,
   architecture, SHA-256, whether system Python is installed, and the outcome.
+- [ ] Check the packaged workspace in Light and Dark at default and minimum
+  sizes. Verify the panels stack, keyboard focus stays visible, and files,
+  passwords, and the output folder survive resizing. Confirm the footer
+  displays progress, cancellation, and results for a synthetic batch.
 - [ ] Generate checksums for the final distributable files. Signing,
   notarization, or repackaging changes the bytes covered by the candidate
   checksums. Use the changelog for user-facing notes and include the final
@@ -27,11 +31,14 @@ See [Release status](PROGRESS.md) for the latest test results and open work.
 Run `python packaging/build.py` on each target operating system and
 architecture. PyInstaller does not cross-compile these artifacts.
 
+The table records earlier candidate builds. Rebuild the packages with the
+redesigned workspace and record their verification in [Release status](PROGRESS.md).
+
 | Target | Artifact | Build status |
 |---|---|---|
 | Windows 11 x64 | `PDF-Unlocker-Windows-x64.exe` | Built and smoke-tested locally |
-| macOS arm64 | `PDF-Unlocker-macOS-arm64.zip` containing the `.app` bundle | Native runner validation pending |
-| macOS x64 | `PDF-Unlocker-macOS-x64.zip` containing the `.app` bundle | Native runner validation pending |
+| macOS arm64 | `PDF-Unlocker-macOS-arm64.zip` containing the `.app` bundle | Source tests passed on macOS 15. Package validation is pending |
+| macOS x64 | `PDF-Unlocker-macOS-x64.zip` containing the `.app` bundle | Built and smoke-tested from the extracted archive on macOS 15 Intel CI |
 | Linux x64 | `PDF-Unlocker-Linux-x64.tar.gz` containing the app | Built on Ubuntu 22.04 and smoke-tested from the extracted archive under X11 without system Python |
 
 The build helper generates the Windows `.ico` and macOS `.icns` from the

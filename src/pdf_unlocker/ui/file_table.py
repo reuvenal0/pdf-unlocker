@@ -3,10 +3,23 @@
 import os
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal, Slot
+from PySide6.QtCore import (
+    QLocale,
+    QModelIndex,
+    QObject,
+    QPersistentModelIndex,
+    QRunnable,
+    Qt,
+    QThreadPool,
+    Signal,
+    Slot,
+)
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
     QHeaderView,
     QPushButton,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTableWidget,
     QTableWidgetItem,
     QWidget,
@@ -14,6 +27,32 @@ from PySide6.QtWidgets import (
 
 from pdf_unlocker.core.discovery import DiscoveredFile, DiscoveryResult, discover_pdfs
 from pdf_unlocker.models import FileStatus, ProcessingResult
+
+_WARNING_ROLE = Qt.ItemDataRole.UserRole + 1
+
+
+class _StatusDelegate(QStyledItemDelegate):
+    """Keep status text semantic and recolor it from the current theme."""
+
+    def initStyleOption(
+        self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex
+    ) -> None:
+        super().initStyleOption(option, index)
+        status = index.data(Qt.ItemDataRole.UserRole)
+        palette = option.palette
+        dark = palette.color(QPalette.ColorRole.Window).lightness() < 128
+        if index.data(_WARNING_ROLE):
+            color = QColor("#f4c57c" if dark else "#885215")
+        elif status in (FileStatus.UNLOCKED, FileStatus.ALREADY_UNLOCKED):
+            color = QColor("#8bddb8" if dark else "#146547")
+        elif status == FileStatus.PROCESSING:
+            color = palette.color(QPalette.ColorRole.Link)
+        elif status in (FileStatus.PENDING, FileStatus.CANCELLED):
+            color = palette.color(QPalette.ColorRole.PlaceholderText)
+        else:
+            color = palette.color(QPalette.ColorRole.BrightText)
+        palette.setColor(QPalette.ColorRole.Text, color)
+        option.palette = palette
 
 
 class _ScanSignals(QObject):
@@ -55,19 +94,29 @@ class FileTableWidget(QTableWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(0, 5, parent)
         self.setObjectName("fileTable")
+        self.setAccessibleName("Document queue")
         self.setHorizontalHeaderLabels(["File name", "Size", "Status", "Output", ""])
         self.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
+        self.setTabKeyNavigation(False)
         self.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.setAlternatingRowColors(True)
+        self.setShowGrid(False)
+        self.setWordWrap(False)
         self.verticalHeader().setVisible(False)
-        self.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.ResizeToContents
+        self.verticalHeader().setDefaultSectionSize(38)
+        self.setItemDelegateForColumn(2, _StatusDelegate(self))
+        header = self.horizontalHeader()
+        header.setDefaultAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         )
-        self.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.horizontalHeader().setSectionResizeMode(
-            3, QHeaderView.ResizeMode.Interactive
-        )
-        self.setColumnWidth(3, 150)
+        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for column, width in ((2, 128), (3, 104)):
+            header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
+            self.setColumnWidth(column, width)
+        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        self.setColumnWidth(4, 38)
         self.setMinimumHeight(150)
 
         self._inputs: list[Path] = []
@@ -85,6 +134,10 @@ class FileTableWidget(QTableWidget):
     @property
     def is_scanning(self) -> bool:
         return self._scanning
+
+    @property
+    def has_inputs(self) -> bool:
+        return bool(self._inputs)
 
     @property
     def valid_input_count(self) -> int:
@@ -205,15 +258,23 @@ class FileTableWidget(QTableWidget):
             name.setToolTip(str(path))
             self.setItem(row, 0, name)
             entry = self._files.get(path)
-            size = f"{entry.details.st_size:,} bytes" if entry else "Unavailable"
-            self.setItem(row, 1, QTableWidgetItem(size))
+            size = QTableWidgetItem(
+                QLocale().formattedDataSize(entry.details.st_size) if entry else "—"
+            )
+            if entry is not None:
+                size.setToolTip(f"{entry.details.st_size:,} bytes")
+            self.setItem(row, 1, size)
             result = self._errors.get(path) or self._results.get(path)
             self._display_result(
                 row, result or ProcessingResult(path, None, FileStatus.PENDING)
             )
 
-            remove = QPushButton("Remove")
+            remove = QPushButton("×")
+            remove.setObjectName("removeFileButton")
+            remove.setProperty("quiet", True)
+            remove.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             remove.setAccessibleName(f"Remove {path.name}")
+            remove.setToolTip(f"Remove {path.name}")
             remove.clicked.connect(
                 lambda _checked=False, selected=path: self._remove_rows(
                     {self._row_by_path[selected]}
@@ -224,10 +285,13 @@ class FileTableWidget(QTableWidget):
     def _display_result(self, row: int, result: ProcessingResult) -> None:
         status = QTableWidgetItem(result.status.value.replace("_", " ").title())
         status.setData(Qt.ItemDataRole.UserRole, result.status)
-        details = "\n".join(text for text in (result.error, result.warning) if text)
-        status.setToolTip(details or str(result.source))
+        status.setData(_WARNING_ROLE, result.warning is not None)
         if result.warning:
             status.setText(f"{status.text()} (warning)")
+        details = [text for text in (result.error, result.warning) if text]
+        status.setToolTip(
+            "\n".join([status.text(), *(details or [str(result.source)])])
+        )
         self.setItem(row, 2, status)
         output = QTableWidgetItem(result.destination.name if result.destination else "")
         if result.destination is not None:

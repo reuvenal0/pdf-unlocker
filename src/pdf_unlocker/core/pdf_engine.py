@@ -242,12 +242,14 @@ def unlock_pdf(
                 status=FileStatus.NAME_COLLISION,
                 error="The output path must be inside the output folder.",
             )
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError) as error:
         return ProcessingResult(
             source=source,
             destination=None,
             status=FileStatus.IO_ERROR,
-            error="Unable to prepare the output location.",
+            error=output_service.output_error_message(
+                error, "Unable to prepare the output location."
+            ),
         )
 
     try:
@@ -341,13 +343,15 @@ def unlock_pdf(
         OSError,
         output_service.SourceDestinationAliasError,
         output_service.UnsafeDestinationError,
-    ):
+    ) as error:
         result = ProcessingResult(
             source=source,
             destination=None,
             status=FileStatus.IO_ERROR,
             attempts=authentication.attempts,
-            error="Unable to create the output PDF.",
+            error=output_service.output_error_message(
+                error, "Unable to create the output PDF."
+            ),
         )
     except pikepdf.PikepdfError:
         result = ProcessingResult(

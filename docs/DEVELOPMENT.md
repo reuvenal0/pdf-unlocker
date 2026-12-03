@@ -61,6 +61,21 @@ CI runs the project checks with Python 3.12 on Ubuntu 22.04, Windows, and both
 macOS architectures. Ruff excludes the historical `unlock_pdfs.py` reference
 script from linting and formatting.
 
+### Verify the desktop workspace visually
+
+- Launch on the native desktop and check Light and Dark at the default
+  1120 × 720 size and the minimum 560 × 480 size. Switch to System and verify
+  that the palette follows an OS appearance change where Qt reports it.
+- Use synthetic PDFs with a long filename and multiple password entries.
+  Check the empty and populated queue, the per-file status text and tooltips,
+  and the password scroll area. Resize to confirm the inputs stay in place
+  while the footer remains visible.
+- Navigate with Tab and Shift+Tab and activate actions with the keyboard.
+  Check that focus is visible. Run and cancel a synthetic batch, and check
+  that the footer and summary reflect the result.
+- For README screenshots, use synthetic filenames, a masked sample password,
+  and a generic output path.
+
 ## Build a packaged application
 
 Install the development dependencies, then run this command on the target

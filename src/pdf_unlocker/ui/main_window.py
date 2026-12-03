@@ -6,21 +6,27 @@ import os
 from collections.abc import Sequence
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import QLine, Qt, QThread, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import (
     QCloseEvent,
     QDesktopServices,
     QDragEnterEvent,
+    QDragLeaveEvent,
     QDropEvent,
     QIcon,
+    QPainter,
+    QPaintEvent,
+    QPalette,
+    QPen,
+    QResizeEvent,
 )
 from PySide6.QtWidgets import (
     QApplication,
+    QBoxLayout,
     QCheckBox,
     QComboBox,
     QFileDialog,
     QFrame,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -28,6 +34,10 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QStyle,
+    QStyleOptionComboBox,
     QVBoxLayout,
     QWidget,
 )
@@ -40,6 +50,38 @@ from pdf_unlocker.ui.password_list import PasswordListWidget
 from pdf_unlocker.ui.theme_manager import ThemeManager
 from pdf_unlocker.ui.worker import BatchWorker
 
+_DEFAULT_SIZE = (1120, 720)
+_WORKSPACE_BREAKPOINT = 960
+
+
+class _UploadIcon(QWidget):
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setFixedSize(44, 44)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(self.palette().color(QPalette.ColorRole.AlternateBase))
+        painter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 11, 11)
+        color = self.palette().color(QPalette.ColorRole.Link)
+        pen = QPen(color)
+        pen.setWidthF(1.8)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        painter.drawLines(
+            [
+                QLine(22, 13, 22, 26),
+                QLine(16, 19, 22, 13),
+                QLine(22, 13, 28, 19),
+                QLine(13, 26, 13, 31),
+                QLine(13, 31, 31, 31),
+                QLine(31, 31, 31, 26),
+            ]
+        )
+
 
 class DropZone(QFrame):
     """Accept local file and folder URLs and forward them to the window."""
@@ -50,24 +92,75 @@ class DropZone(QFrame):
         super().__init__(parent)
         self.setObjectName("dropZone")
         self.setAcceptDrops(True)
-        layout = QVBoxLayout(self)
-        title = QLabel("Drag and drop PDF files or folders here", self)
-        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(title)
-        hint = QLabel("Folders are scanned according to the option below.", self)
-        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(hint)
-        self.setMinimumHeight(82)
+        self.setProperty("dragActive", False)
+        self._layout = QBoxLayout(QBoxLayout.Direction.TopToBottom, self)
+        self._layout.setContentsMargins(12, 12, 12, 12)
+        self._layout.setSpacing(12)
+        self._layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._icon = _UploadIcon(self)
+        self._layout.addWidget(self._icon, alignment=Qt.AlignmentFlag.AlignCenter)
+
+        self._title = QLabel("Drop PDFs or folders here", self)
+        self._title.setObjectName("dropTitle")
+        self._title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._title.setWordWrap(True)
+        self._layout.addWidget(self._title)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        actions.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.add_files_button = QPushButton("Add Files", self)
+        actions.addWidget(self.add_files_button)
+        self.add_folder_button = QPushButton("Add Folder", self)
+        actions.addWidget(self.add_folder_button)
+        self._layout.addLayout(actions)
+        self.set_compact(False)
+
+    def set_compact(self, compact: bool) -> None:
+        self._layout.setDirection(
+            QBoxLayout.Direction.LeftToRight
+            if compact
+            else QBoxLayout.Direction.TopToBottom
+        )
+        self._layout.setAlignment(
+            Qt.AlignmentFlag(0) if compact else Qt.AlignmentFlag.AlignCenter
+        )
+        self._layout.setStretch(1, int(compact))
+        self._title.setText(
+            "Drop PDFs or folders" if compact else "Drop PDFs or folders here"
+        )
+        self._title.setAlignment(
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
+            if compact
+            else Qt.AlignmentFlag.AlignCenter
+        )
+        self.setMinimumHeight(76 if compact else 218)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed if compact else QSizePolicy.Policy.Expanding,
+        )
+
+    def _set_drag_active(self, active: bool) -> None:
+        self.setProperty("dragActive", active)
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if event.mimeData().hasUrls() and any(
             url.isLocalFile() for url in event.mimeData().urls()
         ):
+            self._set_drag_active(True)
             event.acceptProposedAction()
         else:
             event.ignore()
 
+    def dragLeaveEvent(self, event: QDragLeaveEvent) -> None:
+        self._set_drag_active(False)
+        super().dragLeaveEvent(event)
+
     def dropEvent(self, event: QDropEvent) -> None:
+        self._set_drag_active(False)
         paths = [
             Path(url.toLocalFile())
             for url in event.mimeData().urls()
@@ -80,14 +173,74 @@ class DropZone(QFrame):
             event.ignore()
 
 
+class _Workspace(QScrollArea):
+    """Reflow the same two panels inside a vertically scrollable viewport."""
+
+    def __init__(self, documents: QWidget, options: QWidget, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setObjectName("workspace")
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setWidgetResizable(True)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        contents = QWidget()
+        contents.setObjectName("workspaceContents")
+        self._panels = QBoxLayout(QBoxLayout.Direction.TopToBottom, contents)
+        self._panels.setContentsMargins(0, 0, 0, 0)
+        self._panels.setSpacing(16)
+        self._panels.addWidget(documents, 2)
+        self._panels.addWidget(options)
+        self.setWidget(contents)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        # Measure before any scroll bar so crossing the breakpoint is stable.
+        wide = self.maximumViewportSize().width() >= _WORKSPACE_BREAKPOINT
+        self._panels.setDirection(
+            QBoxLayout.Direction.LeftToRight
+            if wide
+            else QBoxLayout.Direction.TopToBottom
+        )
+        self._panels.setStretch(1, int(wide))
+
+
+class _ThemeSelector(QComboBox):
+    """Draw a chevron that stays visible in either palette."""
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        super().paintEvent(event)
+        option = QStyleOptionComboBox()
+        self.initStyleOption(option)
+        center = (
+            self.style()
+            .subControlRect(
+                QStyle.ComplexControl.CC_ComboBox,
+                option,
+                QStyle.SubControl.SC_ComboBoxArrow,
+                self,
+            )
+            .center()
+        )
+        x, y = center.x(), center.y()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pen = QPen(self.palette().color(QPalette.ColorRole.ButtonText))
+        pen.setWidthF(1.5)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        painter.drawLines(
+            [QLine(x - 4, y - 2, x, y + 2), QLine(x, y + 2, x + 4, y - 2)]
+        )
+
+
 class MainWindow(QMainWindow):
     """Responsive desktop interface for sequential PDF batches."""
 
     def __init__(self, settings: SettingsStore | None = None) -> None:
         super().__init__()
         self.setWindowTitle("PDF Unlocker")
-        self.setMinimumSize(760, 680)
-        self.resize(980, 820)
+        self.setMinimumSize(560, 480)
+        self.resize(*_DEFAULT_SIZE)
 
         application = QApplication.instance()
         if not isinstance(application, QApplication):
@@ -120,16 +273,56 @@ class MainWindow(QMainWindow):
 
     def _build_ui(self) -> None:
         central = QWidget(self)
+        central.setObjectName("appCanvas")
         self.setCentralWidget(central)
         layout = QVBoxLayout(central)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(16)
+        layout.addWidget(self._build_header(central))
 
-        header = QHBoxLayout()
-        title = QLabel("PDF Unlocker", self)
+        documents = self._build_documents(central)
+        options = QWidget(central)
+        options_layout = QVBoxLayout(options)
+        options_layout.setContentsMargins(0, 0, 0, 0)
+        options_layout.setSpacing(16)
+        options_layout.addWidget(self._build_passwords(options))
+        options_layout.addWidget(self._build_output(options))
+        options_layout.addStretch(1)
+        self._workspace = _Workspace(documents, options, central)
+        layout.addWidget(self._workspace, 1)
+        layout.addWidget(self._build_footer(central))
+
+        self._processing_controls = [
+            self.theme_combo,
+            self.reset_button,
+            self.drop_zone,
+            self.recursive_checkbox,
+            self.remove_selected_button,
+            self.clear_files_button,
+            self.file_table,
+            self.password_list,
+            self.output_directory,
+            self.browse_output_button,
+            self.unlock_button,
+            self.open_output_button,
+        ]
+        self._update_queue()
+
+    def _build_header(self, parent: QWidget) -> QWidget:
+        header = QWidget(parent)
+        layout = QHBoxLayout(header)
+        layout.setContentsMargins(0, 2, 0, 4)
+        layout.setSpacing(10)
+
+        icon = QLabel(header)
+        icon.setPixmap(self.windowIcon().pixmap(32, 32))
+        layout.addWidget(icon)
+        title = QLabel("PDF Unlocker", header)
         title.setObjectName("windowTitle")
-        header.addWidget(title)
-        header.addStretch(1)
+        layout.addWidget(title)
+        layout.addStretch()
 
-        self.theme_combo = QComboBox(self)
+        self.theme_combo = _ThemeSelector(header)
         self.theme_combo.setObjectName("themeSelector")
         self.theme_combo.setAccessibleName("Application theme")
         for theme, label in (
@@ -142,118 +335,167 @@ class MainWindow(QMainWindow):
             self.theme_combo.findData(self.theme_manager.theme.value)
         )
         self.theme_combo.currentIndexChanged.connect(self._theme_changed)
-        header.addWidget(QLabel("Theme", self))
-        header.addWidget(self.theme_combo)
+        theme_label = QLabel("Theme", header)
+        theme_label.setObjectName("secondaryText")
+        theme_label.setBuddy(self.theme_combo)
+        layout.addWidget(theme_label)
+        layout.addWidget(self.theme_combo)
 
-        self.reset_button = QPushButton("Reset Preferences", self)
+        self.reset_button = QPushButton("Reset Preferences", header)
+        self.reset_button.setProperty("quiet", True)
         self.reset_button.clicked.connect(self._reset_preferences)
-        header.addWidget(self.reset_button)
-        layout.addLayout(header)
+        layout.addWidget(self.reset_button)
+        return header
 
-        documents = QGroupBox("Documents", self)
-        documents_layout = QVBoxLayout(documents)
+    @staticmethod
+    def _panel(title: str, parent: QWidget) -> tuple[QFrame, QVBoxLayout]:
+        panel = QFrame(parent)
+        panel.setProperty("panel", True)
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(12)
+        heading = QLabel(title, panel)
+        heading.setObjectName("sectionTitle")
+        layout.addWidget(heading)
+        return panel, layout
+
+    def _build_documents(self, parent: QWidget) -> QWidget:
+        documents = QFrame(parent)
+        documents.setProperty("panel", True)
+        layout = QVBoxLayout(documents)
+        layout.setContentsMargins(16, 16, 16, 12)
+        layout.setSpacing(12)
+
+        heading = QHBoxLayout()
+        title = QLabel("Documents", documents)
+        title.setObjectName("sectionTitle")
+        heading.addWidget(title)
+        heading.addStretch()
+        self._document_count = QLabel(documents)
+        self._document_count.setObjectName("queueCount")
+        heading.addWidget(self._document_count)
+        layout.addLayout(heading)
+
         self.drop_zone = DropZone(documents)
         self.drop_zone.paths_dropped.connect(self.add_paths)
-        documents_layout.addWidget(self.drop_zone)
-
-        file_controls = QHBoxLayout()
-        self.add_files_button = QPushButton("Add Files", documents)
+        self.add_files_button = self.drop_zone.add_files_button
         self.add_files_button.clicked.connect(self._choose_files)
-        file_controls.addWidget(self.add_files_button)
-
-        self.add_folder_button = QPushButton("Add Folder", documents)
+        self.add_folder_button = self.drop_zone.add_folder_button
         self.add_folder_button.clicked.connect(self._choose_folder)
-        file_controls.addWidget(self.add_folder_button)
+        layout.addWidget(self.drop_zone)
 
+        self.file_table = FileTableWidget(documents)
+        self.file_table.selection_changed.connect(self._update_queue)
+        self.file_table.itemSelectionChanged.connect(self._update_queue_controls)
+        layout.addWidget(self.file_table, 1)
+
+        controls = QHBoxLayout()
+        controls.setSpacing(8)
         self.recursive_checkbox = QCheckBox("Include subdirectories", documents)
         self.recursive_checkbox.setObjectName("recursiveScan")
         self.recursive_checkbox.toggled.connect(self._recursive_changed)
-        file_controls.addWidget(self.recursive_checkbox)
-        file_controls.addStretch(1)
+        controls.addWidget(self.recursive_checkbox)
+        controls.addStretch()
 
         self.remove_selected_button = QPushButton("Remove Selected", documents)
+        self.remove_selected_button.setProperty("quiet", True)
         self.remove_selected_button.clicked.connect(self._remove_selected)
-        file_controls.addWidget(self.remove_selected_button)
+        controls.addWidget(self.remove_selected_button)
 
         self.clear_files_button = QPushButton("Clear All", documents)
+        self.clear_files_button.setProperty("quiet", True)
         self.clear_files_button.clicked.connect(self._clear_files)
-        file_controls.addWidget(self.clear_files_button)
-        documents_layout.addLayout(file_controls)
+        controls.addWidget(self.clear_files_button)
+        layout.addLayout(controls)
+        return documents
 
-        self.file_table = FileTableWidget(documents)
-        self.file_table.selection_changed.connect(self._update_validation)
-        documents_layout.addWidget(self.file_table)
-        layout.addWidget(documents, 3)
-
-        passwords = QGroupBox("Passwords", self)
-        passwords_layout = QVBoxLayout(passwords)
-        self.password_list = PasswordListWidget(passwords)
+    def _build_passwords(self, parent: QWidget) -> QWidget:
+        panel, layout = self._panel("Passwords", parent)
+        self.password_list = PasswordListWidget(panel)
         self.password_list.passwords_changed.connect(self._update_validation)
-        passwords_layout.addWidget(self.password_list)
-        layout.addWidget(passwords)
+        layout.addWidget(self.password_list)
+        return panel
 
-        output = QGroupBox("Output Directory", self)
-        output_layout = QHBoxLayout(output)
-        self.output_directory = QLineEdit(output)
+    def _build_output(self, parent: QWidget) -> QWidget:
+        panel, layout = self._panel("Output Folder", parent)
+        controls = QHBoxLayout()
+        controls.setSpacing(8)
+        self.output_directory = QLineEdit(panel)
         self.output_directory.setObjectName("outputDirectory")
-        self.output_directory.setPlaceholderText("Choose an existing output folder")
+        self.output_directory.setAccessibleName("Output folder")
+        self.output_directory.setPlaceholderText("Choose a folder")
         self.output_directory.textChanged.connect(self._update_validation)
-        output_layout.addWidget(self.output_directory, 1)
-        self.browse_output_button = QPushButton("Browse…", output)
+        controls.addWidget(self.output_directory, 1)
+        self.browse_output_button = QPushButton("Browse…", panel)
         self.browse_output_button.clicked.connect(self._choose_output_directory)
-        output_layout.addWidget(self.browse_output_button)
-        layout.addWidget(output)
+        controls.addWidget(self.browse_output_button)
+        layout.addLayout(controls)
+        return panel
 
-        footer = QHBoxLayout()
-        self.validation_label = QLabel(self)
+    def _build_footer(self, parent: QWidget) -> QWidget:
+        footer = QFrame(parent)
+        footer.setObjectName("actionFooter")
+        layout = QVBoxLayout(footer)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(8)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        layout.addLayout(row)
+
+        messages = QVBoxLayout()
+        messages.setSpacing(3)
+        self.progress_label = QLabel(footer)
+        self.progress_label.setObjectName("progressMessage")
+        self.progress_label.setWordWrap(True)
+        self.progress_label.hide()
+        messages.addWidget(self.progress_label)
+        self.validation_label = QLabel(footer)
         self.validation_label.setObjectName("validationMessage")
         self.validation_label.setWordWrap(True)
-        footer.addWidget(self.validation_label, 1)
-        self.unlock_button = QPushButton("Unlock PDFs", self)
-        self.unlock_button.setObjectName("unlockButton")
-        self.unlock_button.clicked.connect(self._start_batch)
-        footer.addWidget(self.unlock_button)
+        messages.addWidget(self.validation_label)
+        row.addLayout(messages, 1)
 
-        self.cancel_button = QPushButton("Cancel", self)
-        self.cancel_button.setObjectName("cancelButton")
-        self.cancel_button.setEnabled(False)
-        self.cancel_button.clicked.connect(self._cancel_batch)
-        footer.addWidget(self.cancel_button)
-
-        self.open_output_button = QPushButton("Open Output Folder", self)
+        self.open_output_button = QPushButton("Open Output Folder", footer)
         self.open_output_button.setObjectName("openOutputButton")
         self.open_output_button.clicked.connect(self._open_output_directory)
-        footer.addWidget(self.open_output_button)
-        layout.addLayout(footer)
+        row.addWidget(self.open_output_button)
 
-        self.progress_label = QLabel("Ready", self)
-        self.progress_label.setObjectName("progressMessage")
-        layout.addWidget(self.progress_label)
-        self.progress_bar = QProgressBar(self)
+        self.cancel_button = QPushButton("Cancel", footer)
+        self.cancel_button.setObjectName("cancelButton")
+        self.cancel_button.setEnabled(False)
+        self.cancel_button.hide()
+        self.cancel_button.clicked.connect(self._cancel_batch)
+        row.addWidget(self.cancel_button)
+
+        self.unlock_button = QPushButton("Unlock PDFs", footer)
+        self.unlock_button.setObjectName("unlockButton")
+        self.unlock_button.clicked.connect(self._start_batch)
+        row.addWidget(self.unlock_button)
+
+        self.progress_bar = QProgressBar(footer)
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
         self.progress_bar.setAccessibleName("Batch progress")
-        self.progress_bar.setEnabled(False)
+        self.progress_bar.setTextVisible(False)
+        self.progress_bar.hide()
         layout.addWidget(self.progress_bar)
+        return footer
 
-        self._processing_controls = [
-            self.theme_combo,
-            self.reset_button,
-            self.drop_zone,
-            self.add_files_button,
-            self.add_folder_button,
-            self.recursive_checkbox,
-            self.remove_selected_button,
-            self.clear_files_button,
-            self.file_table,
-            self.password_list,
-            self.output_directory,
-            self.browse_output_button,
-            self.unlock_button,
-            self.open_output_button,
-        ]
-        self.statusBar().showMessage("Ready")
+    def _update_queue(self) -> None:
+        count = self.file_table.rowCount()
+        self._document_count.setText(f"{count} {'item' if count == 1 else 'items'}")
+        self.drop_zone.set_compact(count > 0)
+        self.file_table.setVisible(count > 0)
+        self._update_queue_controls()
         self._update_validation()
+
+    def _update_queue_controls(self) -> None:
+        self.remove_selected_button.setEnabled(
+            not self._is_processing and self.file_table.selectionModel().hasSelection()
+        )
+        self.clear_files_button.setEnabled(
+            not self._is_processing and self.file_table.has_inputs
+        )
 
     def _restore_preferences(self) -> None:
         self.recursive_checkbox.setChecked(self.settings.recursive_scan())
@@ -313,25 +555,23 @@ class MainWindow(QMainWindow):
         self.theme_manager.set_theme(Theme.SYSTEM)
         self.theme_combo.setCurrentIndex(self.theme_combo.findData(Theme.SYSTEM.value))
         self.recursive_checkbox.setChecked(False)
-        self.resize(980, 820)
+        self.resize(*_DEFAULT_SIZE)
 
     def _update_validation(self, *_args: object) -> None:
+        output = self._existing_output_directory()
         if self.file_table.is_scanning:
             message = "Scanning selected files and folders…"
         elif self.file_table.valid_input_count == 0:
             message = "Add at least one readable PDF file."
         elif self.password_list.count == 0:
             message = "Add at least one password entry."
+        elif output is None or not os.access(output, os.W_OK):
+            message = "Choose an existing, writable output folder."
         else:
-            output = self._existing_output_directory()
-            if output is None or not os.access(output, os.W_OK):
-                message = "Choose an existing, writable output directory."
-            else:
-                message = "Ready to process."
-        ready = message == "Ready to process."
+            message = "Ready to unlock."
+        ready = message == "Ready to unlock."
         self.validation_label.setText(message)
         self.unlock_button.setEnabled(ready and not self._is_processing)
-        output = self._existing_output_directory()
         self.open_output_button.setEnabled(
             output is not None and not self._is_processing
         )
@@ -405,12 +645,12 @@ class MainWindow(QMainWindow):
         self._worker = worker
         self._cancellation_token = token
         self.file_table.reset_statuses()
-        self._set_processing(True)
-        self.password_list.clear_passwords()
         self.progress_bar.setRange(0, 1)
         self.progress_bar.setValue(0)
         self.progress_label.setText("Preparing batch…")
-        self.statusBar().showMessage("Preparing batch…")
+        self._set_processing(True)
+        self.cancel_button.setFocus()
+        self._workspace.verticalScrollBar().setValue(0)
         thread.start()
 
     def _set_processing(self, processing: bool) -> None:
@@ -418,8 +658,12 @@ class MainWindow(QMainWindow):
         for control in self._processing_controls:
             control.setEnabled(not processing)
         self.cancel_button.setEnabled(processing)
-        self.progress_bar.setEnabled(processing)
+        self.cancel_button.setVisible(processing)
+        self.progress_bar.setVisible(processing)
+        self.progress_label.setVisible(processing)
+        self.validation_label.setVisible(not processing)
         if not processing:
+            self._update_queue_controls()
             self._update_validation()
 
     def _cancel_batch(self) -> None:
@@ -429,14 +673,13 @@ class MainWindow(QMainWindow):
         token.cancel()
         self.cancel_button.setEnabled(False)
         self.progress_label.setText("Cancelling after the current operation…")
-        self.statusBar().showMessage("Cancellation requested")
 
     @Slot(int)
     def _on_batch_started(self, total: int) -> None:
         self.progress_bar.setRange(0, max(total, 1))
         self.progress_bar.setValue(0)
-        self.progress_label.setText(f"Processing 0 of {total} files")
-        self.statusBar().showMessage("Processing batch")
+        if self.cancel_button.isEnabled():
+            self.progress_label.setText(f"Processing 0 of {total} files")
 
     @Slot(object)
     def _on_file_started(self, source: object) -> None:
@@ -452,8 +695,8 @@ class MainWindow(QMainWindow):
     def _on_progress_updated(self, completed: int, total: int) -> None:
         self.progress_bar.setRange(0, max(total, 1))
         self.progress_bar.setValue(completed)
-        self.progress_label.setText(f"Processing {completed} of {total} files")
-        self.statusBar().showMessage(f"Processed {completed} of {total} files")
+        if self.cancel_button.isEnabled():
+            self.progress_label.setText(f"Processing {completed} of {total} files")
 
     @Slot(object)
     def _on_batch_completed(self, summary: object) -> None:
@@ -483,6 +726,7 @@ class MainWindow(QMainWindow):
         self._show_batch_result()
 
     def _show_batch_result(self) -> None:
+        self.progress_label.show()
         if self._batch_failed:
             self.progress_label.setText("Batch failed unexpectedly.")
             QMessageBox.critical(

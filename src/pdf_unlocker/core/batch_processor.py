@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from time import perf_counter
 
+from pdf_unlocker.core import output_service
 from pdf_unlocker.core.cancellation import CancellationToken
 from pdf_unlocker.core.discovery import DiscoveryResult, discover_pdfs
 from pdf_unlocker.core.pdf_engine import unlock_pdf
@@ -14,6 +15,7 @@ from pdf_unlocker.models import BatchSummary, FileStatus, ProcessingResult
 ProgressCallback = Callable[[int, int, ProcessingResult], None]
 BatchStartedCallback = Callable[[int], None]
 FileStartedCallback = Callable[[Path], None]
+_OUTPUT_PREPARATION_ERROR = "Unable to prepare the output location."
 
 
 def _cancelled_result(source: Path) -> ProcessingResult:
@@ -25,12 +27,12 @@ def _cancelled_result(source: Path) -> ProcessingResult:
     )
 
 
-def _output_error(source: Path) -> ProcessingResult:
+def _output_error(source: Path, message: str) -> ProcessingResult:
     return ProcessingResult(
         source=source,
         destination=None,
         status=FileStatus.IO_ERROR,
-        error="Unable to prepare the output location.",
+        error=message,
     )
 
 
@@ -94,7 +96,7 @@ def process_batch(
         record(error)
 
     destination_scan_complete = False
-    destination_scan_failed = False
+    destination_scan_failure: str | None = None
     for entry in discovery.entries:
         source = entry.path
         if token.is_cancelled:
@@ -118,14 +120,16 @@ def process_batch(
                 )
             except FileNotFoundError:
                 pass
-            except OSError:
-                destination_scan_failed = True
+            except OSError as error:
+                destination_scan_failure = output_service.output_error_message(
+                    error, _OUTPUT_PREPARATION_ERROR
+                )
 
         if token.is_cancelled:
             record(_cancelled_result(source))
             continue
-        if destination_scan_failed:
-            record(_output_error(source))
+        if destination_scan_failure is not None:
+            record(_output_error(source, destination_scan_failure))
             continue
 
         try:
@@ -134,8 +138,11 @@ def process_batch(
                 output_directory,
                 reserved_names,
             )
-        except (OSError, RuntimeError):
-            record(_output_error(source))
+        except (OSError, RuntimeError) as error:
+            message = output_service.output_error_message(
+                error, _OUTPUT_PREPARATION_ERROR
+            )
+            record(_output_error(source, message))
             continue
         if file_started_callback is not None:
             file_started_callback(source)

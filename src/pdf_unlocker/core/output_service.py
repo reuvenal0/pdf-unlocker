@@ -1,6 +1,7 @@
 """Safe temporary-output and no-clobber publication helpers."""
 
 import os
+import sys
 import tempfile
 from pathlib import Path
 
@@ -11,6 +12,22 @@ class SourceDestinationAliasError(ValueError):
 
 class UnsafeDestinationError(ValueError):
     """The destination path is a symbolic link or cannot be resolved safely."""
+
+
+def output_error_message(error: Exception, fallback: str) -> str:
+    """Describe an output failure without exposing paths or exception details."""
+    if not isinstance(error, PermissionError):
+        return fallback
+
+    message = (
+        "Access to the output folder was denied. Choose another writable output folder."
+    )
+    if sys.platform == "win32":
+        message += (
+            " Check Windows Security > Protection history for a "
+            "Controlled folder access block."
+        )
+    return message
 
 
 def validate_destination(source: Path, destination: Path) -> None:
