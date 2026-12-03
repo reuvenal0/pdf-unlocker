@@ -14,6 +14,9 @@ recursive-scan preference, and window geometry; passwords and selected file
 paths are not persisted. Light and dark themes apply explicit palettes, while
 system theme mode leaves palette colors to the Qt platform integration.
 
-M3 supplies the desktop interface and validation. PDF batch execution,
-progress updates, cancellation, and worker lifecycle belong to M4 and are not
-connected yet.
+The synchronous, Qt-independent batch processor runs in a `QObject` moved to a
+dedicated `QThread`. Queued worker signals carry progress and per-file results
+back to the GUI thread. A thread-safe cancellation token is checked at safe
+boundaries in batch processing and PDF handling; active pikepdf calls are not
+interrupted. The worker releases its password tuple on exit, while the GUI
+clears the password fields and their undo history when entries are removed.
