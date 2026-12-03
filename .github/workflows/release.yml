@@ -44,6 +44,9 @@ jobs:
             libxcb-xfixes0 libxcb-xkb1 libxcb-sync1 libxcb-shm0 libxcb-icccm4 \
             libxcb-keysyms1 libxcb-image0 libxcb-cursor0 libxcb-util1 libxkbcommon0 \
             libxkbcommon-x11-0 libfontconfig1 libfreetype6 libglib2.0-0 libsm6 libice6
+      - name: Build qpdf for Intel macOS
+        if: runner.os == 'macOS' && runner.arch == 'X64'
+        run: bash .github/scripts/build-intel-macos-qpdf.sh
       - name: Install project build tools
         run: python -m pip install -e ".[dev]"
       - name: Build and smoke-test with native Qt on Windows or macOS

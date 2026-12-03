@@ -36,6 +36,13 @@ sudo apt-get update
 sudo apt-get install --yes libdbus-1-3 libegl1 libgl1
 ```
 
+On macOS Intel, pikepdf builds from source and needs qpdf headers and a
+shared library. CI and release packaging use
+[`build-intel-macos-qpdf.sh`](../.github/scripts/build-intel-macos-qpdf.sh)
+to build qpdf with its native crypto provider. See the
+[pikepdf source-build guide](https://pikepdf.readthedocs.io/en/latest/source_build.html)
+for local setup.
+
 For headless GUI test runs, set `QT_QPA_PLATFORM=offscreen` (CI sets this
 automatically).
 

@@ -85,3 +85,15 @@ def test_build_manifest_includes_versions_and_native_paths(tmp_path: Path) -> No
     assert "pyinstaller==" in manifest.lower()
     assert "PySide6/Qt/plugins/platforms/qwindows.dll" in manifest
     assert "local.dll" not in manifest
+
+
+def test_dependency_notice_includes_source_built_native_components(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    native_notices = tmp_path / "native.txt"
+    native_notices.write_text("## qpdf (built from source)\n", encoding="utf-8")
+    monkeypatch.setenv("PDF_UNLOCKER_NATIVE_NOTICES", str(native_notices))
+
+    notices = BUILD_SUPPORT["_dependency_notices"](PROJECT_ROOT)
+
+    assert "## qpdf (built from source)" in notices
