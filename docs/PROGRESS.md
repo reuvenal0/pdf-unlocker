@@ -198,6 +198,49 @@ All checks ran on Windows with Python 3.12.10 and PySide6/Qt 6.12.1.
 
 GUI tests cover file/folder selection, recursive discovery, drag and drop,
 output-directory selection, validation, password visibility/editing/removal,
-theme changes, and non-secret settings persistence. The M3 branch has not been
-pushed, so no M3 GitHub Actions run has been triggered. macOS and Linux GUI
-behavior remain unverified in this milestone.
+theme changes, and non-secret settings persistence. PR #5 was merged into
+`main`; both GitHub Actions validation runs passed. macOS and Linux GUI behavior
+remain unverified.
+
+## M4 — GUI Integration and Responsive Processing
+
+**Status:** Complete locally.
+
+Connected the Unlock action to sequential batch processing through a `QObject`
+worker on a dedicated `QThread`. Queued signals report discovered batch size,
+the active file, terminal per-file results, and progress without mutating
+widgets off the GUI thread. Processing controls prevent concurrent batches;
+controls are restored after completion so another batch can be started. The
+completion summary includes per-status counts and elapsed time, and the output
+directory can be opened through the operating system.
+
+Cancellation uses a thread-safe token checked between files, during password
+authentication, and around temporary output generation, verification, and
+publication. In-flight pikepdf calls are not interrupted; temporary output is
+cleaned if cancellation prevents publication. Closing during work prompts for
+cancellation and defers window shutdown until the worker thread finishes,
+including when completion occurs during the nested confirmation dialog.
+Passwords are cleared from the GUI when processing starts and the worker drops
+its password tuple on exit. Unexpected worker failures are reported without
+displaying exception text.
+
+### M4 local validation
+
+All checks ran on Windows with Python 3.12.10, PySide6/Qt 6.12.1, and pikepdf
+10.18.3.
+
+| Check | Result |
+|---|---|
+| `pytest --cov=pdf_unlocker --cov-report=term-missing -q` | 125 passed; 90% overall coverage |
+| `ruff check src tests` | Passed |
+| `ruff format --check src tests` | Passed |
+| `mypy src` | Passed |
+
+Tests cover worker-thread execution and GUI responsiveness, queued UI updates,
+cancellation, password secrecy, real PDF unlocking and reruns, output opening,
+worker failure sanitization, and shutdown races. Core tests cover cancellation
+before authentication, between password attempts, and after writing but
+before publication. M4 has not been pushed, so GitHub Actions CI has not run.
+macOS and Linux M4 behavior remain unverified. Cancellation cannot interrupt a
+pikepdf operation already in progress, and a publication already underway may
+complete successfully before cancellation takes effect.

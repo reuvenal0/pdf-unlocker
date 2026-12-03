@@ -1,0 +1,331 @@
+"""Tests for responsive, cancellable batch processing in a QThread."""
+
+import threading
+from pathlib import Path
+
+import pikepdf
+from PySide6.QtCore import QSettings, Qt, QThread, QTimer
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import QLineEdit, QMessageBox
+
+from pdf_unlocker.config.settings import SettingsStore
+from pdf_unlocker.core.batch_processor import CancellationToken
+from pdf_unlocker.models import BatchSummary, FileStatus, ProcessingResult
+from pdf_unlocker.ui import worker as worker_module
+from pdf_unlocker.ui.main_window import MainWindow
+
+
+def _settings(tmp_path: Path) -> SettingsStore:
+    settings = QSettings(
+        str(tmp_path / "preferences.ini"),
+        QSettings.Format.IniFormat,
+    )
+    settings.clear()
+    return SettingsStore(settings)
+
+
+def _ready_window(qtbot, tmp_path: Path) -> tuple[MainWindow, Path]:
+    source = tmp_path / "source.pdf"
+    source.write_bytes(b"%PDF-1.7\n")
+    output = tmp_path / "output"
+    output.mkdir()
+
+    window = MainWindow(_settings(tmp_path))
+    qtbot.addWidget(window)
+    window.add_paths([source])
+    window.password_list.add_password()
+    password = window.findChild(QLineEdit, "passwordInput")
+    assert password is not None
+    password.setText("test-password")
+    window.output_directory.setText(str(output))
+    return window, source
+
+
+def _stall_batch(
+    started: threading.Event,
+    release: threading.Event,
+    worker_thread_ids: list[int],
+):
+    def process(
+        inputs: tuple[Path, ...],
+        _output: Path,
+        _passwords: tuple[str, ...],
+        *,
+        recursive: bool,
+        cancellation_token: CancellationToken,
+        batch_started_callback,
+        file_started_callback,
+        progress_callback,
+    ) -> BatchSummary:
+        assert not recursive
+        worker_thread_ids.append(threading.get_ident())
+        source = inputs[0]
+        batch_started_callback(1)
+        file_started_callback(source)
+        started.set()
+        release.wait(5)
+        cancelled = cancellation_token.is_cancelled
+        result = ProcessingResult(
+            source=source,
+            destination=None if cancelled else Path("output.pdf"),
+            status=FileStatus.CANCELLED if cancelled else FileStatus.UNLOCKED,
+            error="Processing was cancelled." if cancelled else None,
+        )
+        progress_callback(1, 1, result)
+        return BatchSummary((result,), elapsed_seconds=0.1)
+
+    return process
+
+
+def test_worker_keeps_gui_responsive_and_cancels_cooperatively(
+    qtbot,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    started = threading.Event()
+    release = threading.Event()
+    worker_thread_ids: list[int] = []
+    status_thread_ids: list[int] = []
+    summaries: list[str] = []
+    monkeypatch.setattr(
+        worker_module,
+        "process_batch",
+        _stall_batch(started, release, worker_thread_ids),
+    )
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        lambda _parent, _title, text: summaries.append(text),
+    )
+    window, _source = _ready_window(qtbot, tmp_path)
+    gui_thread_id = threading.get_ident()
+    original_set_status = window.file_table.set_status
+
+    def record_status(path, status, error=None) -> None:
+        status_thread_ids.append(threading.get_ident())
+        original_set_status(path, status, error)
+
+    monkeypatch.setattr(window.file_table, "set_status", record_status)
+    window.unlock_button.click()
+    qtbot.waitUntil(started.is_set, timeout=3000)
+
+    assert window._thread is not None
+    assert window._thread.isRunning()
+    assert not window.add_files_button.isEnabled()
+    assert not window.password_list.isEnabled()
+    assert not window.unlock_button.isEnabled()
+    assert not window.open_output_button.isEnabled()
+    assert window.cancel_button.isEnabled()
+    assert window.password_list.passwords() == ()
+    qtbot.waitUntil(
+        lambda: (
+            window.file_table.item(0, 2).data(Qt.ItemDataRole.UserRole)
+            == FileStatus.PROCESSING
+        ),
+        timeout=1000,
+    )
+
+    timer_fired: list[bool] = []
+    QTimer.singleShot(0, lambda: timer_fired.append(True))
+    qtbot.waitUntil(lambda: bool(timer_fired), timeout=1000)
+
+    token = window._cancellation_token
+    assert token is not None
+    window.cancel_button.click()
+    assert token.is_cancelled
+    assert window._thread.isRunning()
+
+    release.set()
+    qtbot.waitUntil(lambda: window._thread is None, timeout=5000)
+    qtbot.waitUntil(lambda: not window.findChildren(QThread), timeout=5000)
+
+    status_item = window.file_table.item(0, 2)
+    assert status_item is not None
+    assert status_item.data(Qt.ItemDataRole.UserRole) == FileStatus.CANCELLED
+    assert window.add_files_button.isEnabled()
+    assert window.password_list.isEnabled()
+    assert not window.unlock_button.isEnabled()
+    assert window.open_output_button.isEnabled()
+    assert worker_thread_ids and worker_thread_ids[0] != gui_thread_id
+    assert status_thread_ids and all(
+        thread_id == gui_thread_id for thread_id in status_thread_ids
+    )
+    assert summaries and "Cancelled: 1" in summaries[0]
+
+
+def test_real_batch_runs_in_worker_and_can_be_restarted(
+    qtbot,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    source = tmp_path / "locked.pdf"
+    password_value = "synthetic-password"
+    with pikepdf.Pdf.new() as pdf:
+        pdf.add_blank_page()
+        pdf.save(
+            source,
+            encryption=pikepdf.Encryption(
+                owner="synthetic-owner",
+                user=password_value,
+                R=6,
+            ),
+        )
+
+    window = MainWindow(_settings(tmp_path))
+    qtbot.addWidget(window)
+    window.add_paths([source])
+    window.password_list.add_password()
+    password = window.findChild(QLineEdit, "passwordInput")
+    assert password is not None
+    password.setText(password_value)
+    output = tmp_path / "output"
+    output.mkdir()
+    window.output_directory.setText(str(output))
+    summaries: list[str] = []
+    opened_urls = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        lambda _parent, _title, text: summaries.append(text),
+    )
+    monkeypatch.setattr(
+        QDesktopServices,
+        "openUrl",
+        lambda url: opened_urls.append(url) or True,
+    )
+
+    window.unlock_button.click()
+    qtbot.waitUntil(lambda: window._thread is None, timeout=10000)
+    qtbot.waitUntil(lambda: not window.findChildren(QThread), timeout=5000)
+
+    first_output = output / "locked.pdf"
+    assert first_output.is_file()
+    with pikepdf.Pdf.open(first_output) as unlocked:
+        assert not unlocked.is_encrypted
+        assert len(unlocked.pages) == 1
+    status_item = window.file_table.item(0, 2)
+    assert status_item is not None
+    assert status_item.data(Qt.ItemDataRole.UserRole) == FileStatus.UNLOCKED
+    assert window.progress_bar.value() == 1
+    assert summaries and "Unlocked: 1" in summaries[0]
+    assert password_value not in repr(summaries)
+    assert window.unlock_button.isEnabled() is False
+
+    window.password_list.add_password()
+    password = window.findChild(QLineEdit, "passwordInput")
+    assert password is not None
+    password.setText(password_value)
+    assert window.unlock_button.isEnabled()
+    window.unlock_button.click()
+    qtbot.waitUntil(lambda: window._thread is None, timeout=10000)
+    qtbot.waitUntil(lambda: not window.findChildren(QThread), timeout=5000)
+    assert (output / "locked (2).pdf").is_file()
+    assert len(summaries) == 2
+
+    window.open_output_button.click()
+    assert len(opened_urls) == 1
+    assert Path(opened_urls[0].toLocalFile()) == output
+
+
+def test_close_during_processing_waits_for_cancellation(
+    qtbot,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    started = threading.Event()
+    release = threading.Event()
+    worker_thread_ids: list[int] = []
+    monkeypatch.setattr(
+        worker_module,
+        "process_batch",
+        _stall_batch(started, release, worker_thread_ids),
+    )
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes,
+    )
+    window, _source = _ready_window(qtbot, tmp_path)
+    window.show()
+    window.unlock_button.click()
+    qtbot.waitUntil(started.is_set, timeout=3000)
+
+    token = window._cancellation_token
+    assert token is not None
+    assert not window.close()
+    assert window.isVisible()
+    assert token.is_cancelled
+    assert window._thread is not None and window._thread.isRunning()
+
+    release.set()
+    qtbot.waitUntil(lambda: window._thread is None, timeout=5000)
+    qtbot.waitUntil(lambda: not window.findChildren(QThread), timeout=5000)
+
+    assert not window.isVisible()
+    assert window.password_list.passwords() == ()
+
+
+def test_worker_failure_is_sanitized_and_restores_processing_state(
+    qtbot,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    failure_messages: list[str] = []
+
+    def fail_with_secret(*_args, **_kwargs):
+        raise RuntimeError("private-password-in-exception")
+
+    monkeypatch.setattr(worker_module, "process_batch", fail_with_secret)
+    monkeypatch.setattr(
+        QMessageBox,
+        "critical",
+        lambda _parent, _title, text: failure_messages.append(text),
+    )
+    window, _source = _ready_window(qtbot, tmp_path)
+    window.unlock_button.click()
+    qtbot.waitUntil(lambda: window._thread is None, timeout=5000)
+    qtbot.waitUntil(lambda: not window.findChildren(QThread), timeout=5000)
+
+    assert window.add_files_button.isEnabled()
+    assert failure_messages
+    assert "private-password-in-exception" not in repr(failure_messages)
+    status_item = window.file_table.item(0, 2)
+    assert status_item is not None
+    assert status_item.data(Qt.ItemDataRole.UserRole) == FileStatus.PENDING
+
+
+def test_close_confirmation_handles_batch_finishing_while_prompt_is_open(
+    qtbot,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    started = threading.Event()
+    release = threading.Event()
+    worker_thread_ids: list[int] = []
+    summary_messages: list[str] = []
+    monkeypatch.setattr(
+        worker_module,
+        "process_batch",
+        _stall_batch(started, release, worker_thread_ids),
+    )
+    window, _source = _ready_window(qtbot, tmp_path)
+    window.show()
+
+    def finish_during_confirmation(*_args, **_kwargs):
+        release.set()
+        qtbot.waitUntil(lambda: window._thread is None, timeout=3000)
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", finish_during_confirmation)
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        lambda _parent, _title, text: summary_messages.append(text),
+    )
+    window.unlock_button.click()
+    qtbot.waitUntil(started.is_set, timeout=3000)
+
+    assert not window.close()
+    qtbot.waitUntil(lambda: not window.isVisible(), timeout=1000)
+    qtbot.waitUntil(lambda: not window.findChildren(QThread), timeout=5000)
+    assert summary_messages == []

@@ -82,9 +82,11 @@ def test_recursive_scan_and_remove_selected(qtbot, tmp_path: Path) -> None:
     window.recursive_checkbox.setChecked(True)
     assert window.file_table.rowCount() == 2
 
+    removed_path = Path(window.file_table.item(0, 0).data(Qt.ItemDataRole.UserRole))
     window.file_table.selectRow(0)
     window.remove_selected_button.click()
     assert window.file_table.rowCount() == 1
+    assert removed_path not in window.file_table.input_paths
 
 
 def test_drop_zone_accepts_local_files(qtbot, tmp_path: Path) -> None:
