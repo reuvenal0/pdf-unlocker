@@ -35,6 +35,10 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
 
+      - name: Build qpdf for Intel macOS
+        if: runner.os == 'macOS' && runner.arch == 'X64'
+        run: bash .github/scripts/build-intel-macos-qpdf.sh
+
       - name: Install project and development dependencies
         run: |
           python -m pip install --upgrade pip
@@ -64,3 +68,7 @@ jobs:
 
       - name: Run tests with coverage
         run: pytest --cov=pdf_unlocker --cov-report=term-missing
+
+      - name: Smoke-test the Intel macOS package
+        if: runner.os == 'macOS' && runner.arch == 'X64' && github.ref_type != 'tag' && github.event_name != 'workflow_dispatch'
+        run: python packaging/build.py --native-smoke --output-dir "$RUNNER_TEMP/pdf-unlocker-smoke"

@@ -48,6 +48,10 @@ Each target includes `LICENSE`, `THIRD_PARTY_NOTICES.txt`, and
 The manifest records installed versions, build host and Python details, and
 the paths of native binaries collected by PyInstaller.
 
+Intel macOS builds compile pikepdf against a checksum-verified qpdf source
+release. The build uses qpdf's native crypto provider to support legacy PDF
+encryption and adds qpdf's source license and notices to the package.
+
 ## Staging output
 
 In GitHub Actions, run **Stage release** on the candidate ref, or push an
