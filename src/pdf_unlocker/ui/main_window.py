@@ -1,4 +1,4 @@
-"""Primary desktop window and M3 user interactions."""
+"""Primary desktop window and responsive batch processing."""
 
 from __future__ import annotations
 
@@ -6,8 +6,14 @@ import os
 from collections.abc import Sequence
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QCloseEvent, QDragEnterEvent, QDropEvent, QIcon
+from PySide6.QtCore import Qt, QThread, QTimer, QUrl, Signal, Slot
+from PySide6.QtGui import (
+    QCloseEvent,
+    QDesktopServices,
+    QDragEnterEvent,
+    QDropEvent,
+    QIcon,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -27,9 +33,12 @@ from PySide6.QtWidgets import (
 )
 
 from pdf_unlocker.config.settings import SettingsStore, Theme
+from pdf_unlocker.core.cancellation import CancellationToken
+from pdf_unlocker.models import BatchSummary, FileStatus, ProcessingResult
 from pdf_unlocker.ui.file_table import FileTableWidget
 from pdf_unlocker.ui.password_list import PasswordListWidget
 from pdf_unlocker.ui.theme_manager import ThemeManager
+from pdf_unlocker.ui.worker import BatchWorker
 
 
 class DropZone(QFrame):
@@ -72,7 +81,7 @@ class DropZone(QFrame):
 
 
 class MainWindow(QMainWindow):
-    """M3 desktop interface; PDF execution is connected in M4."""
+    """Responsive desktop interface for sequential PDF batches."""
 
     def __init__(self, settings: SettingsStore | None = None) -> None:
         super().__init__()
@@ -83,6 +92,16 @@ class MainWindow(QMainWindow):
         application = QApplication.instance()
         if not isinstance(application, QApplication):
             raise RuntimeError("A QApplication must exist before creating the window.")
+
+        self._thread: QThread | None = None
+        self._worker: BatchWorker | None = None
+        self._cancellation_token: CancellationToken | None = None
+        self._batch_summary: BatchSummary | None = None
+        self._batch_failed = False
+        self._close_when_done = False
+        self._close_decision_pending = False
+        self._completion_deferred = False
+        self._is_processing = False
 
         self.settings = settings if settings is not None else SettingsStore()
         self.theme_manager = ThemeManager(application, self.settings)
@@ -191,18 +210,47 @@ class MainWindow(QMainWindow):
         footer.addWidget(self.validation_label, 1)
         self.unlock_button = QPushButton("Unlock PDFs", self)
         self.unlock_button.setObjectName("unlockButton")
-        self.unlock_button.clicked.connect(self._show_m4_notice)
+        self.unlock_button.clicked.connect(self._start_batch)
         footer.addWidget(self.unlock_button)
+
+        self.cancel_button = QPushButton("Cancel", self)
+        self.cancel_button.setObjectName("cancelButton")
+        self.cancel_button.setEnabled(False)
+        self.cancel_button.clicked.connect(self._cancel_batch)
+        footer.addWidget(self.cancel_button)
+
+        self.open_output_button = QPushButton("Open Output Folder", self)
+        self.open_output_button.setObjectName("openOutputButton")
+        self.open_output_button.clicked.connect(self._open_output_directory)
+        footer.addWidget(self.open_output_button)
         layout.addLayout(footer)
 
+        self.progress_label = QLabel("Ready", self)
+        self.progress_label.setObjectName("progressMessage")
+        layout.addWidget(self.progress_label)
         self.progress_bar = QProgressBar(self)
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
         self.progress_bar.setAccessibleName("Batch progress")
-        self.progress_bar.setToolTip("Batch progress will be available in M4.")
         self.progress_bar.setEnabled(False)
         layout.addWidget(self.progress_bar)
 
+        self._processing_controls = [
+            self.theme_combo,
+            self.reset_button,
+            self.drop_zone,
+            self.add_files_button,
+            self.add_folder_button,
+            self.recursive_checkbox,
+            self.remove_selected_button,
+            self.clear_files_button,
+            self.file_table,
+            self.password_list,
+            self.output_directory,
+            self.browse_output_button,
+            self.unlock_button,
+            self.open_output_button,
+        ]
         self.statusBar().showMessage("Ready")
         self._update_validation()
 
@@ -276,33 +324,265 @@ class MainWindow(QMainWindow):
         elif self.password_list.count == 0:
             message = "Add at least one password entry."
         else:
-            output_text = self.output_directory.text()
-            try:
-                output = Path(output_text).expanduser()
-                output_is_writable = (
-                    bool(output_text) and output.is_dir() and os.access(output, os.W_OK)
-                )
-            except (OSError, RuntimeError, ValueError):
-                output_is_writable = False
-            if not output_is_writable:
+            output = self._existing_output_directory()
+            if output is None or not os.access(output, os.W_OK):
                 message = "Choose an existing, writable output directory."
             else:
-                message = "Ready. Batch processing will be connected in M4."
-        ready = message.startswith("Ready.")
+                message = "Ready to process."
+        ready = message == "Ready to process."
         self.validation_label.setText(message)
-        self.unlock_button.setEnabled(ready)
-        self.unlock_button.setToolTip(
-            "PDF processing will be enabled in the next milestone."
+        self.unlock_button.setEnabled(ready and not self._is_processing)
+        output = self._existing_output_directory()
+        self.open_output_button.setEnabled(
+            output is not None and not self._is_processing
         )
 
-    def _show_m4_notice(self) -> None:
+    def _existing_output_directory(self) -> Path | None:
+        output_text = self.output_directory.text()
+        if not output_text:
+            return None
+        try:
+            output = Path(output_text).expanduser()
+            return output if output.is_dir() else None
+        except (OSError, RuntimeError, ValueError):
+            return None
+
+    def _start_batch(self) -> None:
+        if self._is_processing or not self.unlock_button.isEnabled():
+            return
+        output = self._existing_output_directory()
+        if output is None:
+            self._update_validation()
+            return
+
+        self._batch_summary = None
+        self._batch_failed = False
+        self._close_when_done = False
+        token = CancellationToken()
+        thread = QThread(self)
+        worker = BatchWorker(
+            self.file_table.input_paths,
+            output,
+            self.password_list.passwords(),
+            self.recursive_checkbox.isChecked(),
+            token,
+        )
+        worker.moveToThread(thread)
+
+        thread.started.connect(worker.run)
+        worker.batch_started.connect(
+            self._on_batch_started,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        worker.file_started.connect(
+            self._on_file_started,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        worker.file_completed.connect(
+            self._on_file_completed,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        worker.progress_updated.connect(
+            self._on_progress_updated,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        worker.batch_completed.connect(
+            self._on_batch_completed,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        worker.failed.connect(
+            self._on_batch_failed,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        worker.finished.connect(thread.quit)
+        worker.finished.connect(worker.deleteLater)
+        thread.finished.connect(
+            self._on_thread_finished,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        thread.finished.connect(thread.deleteLater)
+
+        self._thread = thread
+        self._worker = worker
+        self._cancellation_token = token
+        self.file_table.reset_statuses()
+        self._set_processing(True)
+        self.password_list.clear_passwords()
+        self.progress_bar.setRange(0, 1)
+        self.progress_bar.setValue(0)
+        self.progress_label.setText("Preparing batch…")
+        self.statusBar().showMessage("Preparing batch…")
+        thread.start()
+
+    def _set_processing(self, processing: bool) -> None:
+        self._is_processing = processing
+        for control in self._processing_controls:
+            control.setEnabled(not processing)
+        self.cancel_button.setEnabled(processing)
+        self.progress_bar.setEnabled(processing)
+        if not processing:
+            self._update_validation()
+
+    def _cancel_batch(self) -> None:
+        token = self._cancellation_token
+        if token is None or token.is_cancelled:
+            return
+        token.cancel()
+        self.cancel_button.setEnabled(False)
+        self.progress_label.setText("Cancelling after the current operation…")
+        self.statusBar().showMessage("Cancellation requested")
+
+    @Slot(int)
+    def _on_batch_started(self, total: int) -> None:
+        self.progress_bar.setRange(0, max(total, 1))
+        self.progress_bar.setValue(0)
+        self.progress_label.setText(f"Processing 0 of {total} files")
+        self.statusBar().showMessage("Processing batch")
+
+    @Slot(object)
+    def _on_file_started(self, source: object) -> None:
+        if isinstance(source, Path):
+            self.file_table.set_status(source, FileStatus.PROCESSING)
+
+    @Slot(object)
+    def _on_file_completed(self, result: object) -> None:
+        if isinstance(result, ProcessingResult):
+            self.file_table.set_status(result.source, result.status, result.error)
+
+    @Slot(int, int)
+    def _on_progress_updated(self, completed: int, total: int) -> None:
+        self.progress_bar.setRange(0, max(total, 1))
+        self.progress_bar.setValue(completed)
+        self.progress_label.setText(f"Processing {completed} of {total} files")
+        self.statusBar().showMessage(f"Processed {completed} of {total} files")
+
+    @Slot(object)
+    def _on_batch_completed(self, summary: object) -> None:
+        if isinstance(summary, BatchSummary):
+            self._batch_summary = summary
+
+    @Slot()
+    def _on_batch_failed(self) -> None:
+        self._batch_failed = True
+
+    @Slot()
+    def _on_thread_finished(self) -> None:
+        self._worker = None
+        self._thread = None
+        self._cancellation_token = None
+        self._set_processing(False)
+
+        if self._batch_failed:
+            self.file_table.reset_processing_statuses()
+        if self._close_decision_pending:
+            self._completion_deferred = True
+            return
+        if self._close_when_done:
+            self._close_when_done = False
+            self.close()
+            return
+        self._show_batch_result()
+
+    def _show_batch_result(self) -> None:
+        if self._batch_failed:
+            self.progress_label.setText("Batch failed unexpectedly.")
+            QMessageBox.critical(
+                self,
+                "Batch processing failed",
+                "The batch could not be completed due to an internal error.",
+            )
+            return
+        summary = self._batch_summary
+        if summary is None:
+            self.progress_label.setText("Batch finished without a summary.")
+            QMessageBox.critical(
+                self,
+                "Batch processing failed",
+                "The batch finished without a processing summary.",
+            )
+            return
+        self.progress_label.setText(
+            f"Completed: {summary.unlocked} unlocked, "
+            f"{summary.already_unlocked} already unlocked, "
+            f"{summary.failed} failed, {summary.cancelled} cancelled."
+        )
+        message = (
+            f"Total files: {summary.total}\n"
+            f"Unlocked: {summary.unlocked}\n"
+            f"Already unlocked: {summary.already_unlocked}\n"
+            f"Failed: {summary.failed}\n"
+            f"Cancelled: {summary.cancelled}\n"
+            f"Elapsed time: {summary.elapsed_seconds:.1f} seconds"
+        )
+        failures = [
+            result
+            for result in summary.results
+            if result.status
+            not in (
+                FileStatus.UNLOCKED,
+                FileStatus.ALREADY_UNLOCKED,
+                FileStatus.CANCELLED,
+            )
+        ]
+        if failures:
+            message += "\n\nFailure details:\n" + "\n".join(
+                f"{result.source.name}: {result.error or 'Processing failed.'}"
+                for result in failures[:10]
+            )
+            if len(failures) > 10:
+                message += (
+                    f"\n{len(failures) - 10} more failures; hover over failed "
+                    "status cells for their details."
+                )
         QMessageBox.information(
             self,
-            "Processing not available yet",
-            "The M3 interface is ready. PDF processing will be connected in M4.",
+            "Batch summary",
+            message,
         )
 
+    def _open_output_directory(self) -> None:
+        output = self._existing_output_directory()
+        if output is None:
+            self._update_validation()
+            return
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(output))):
+            QMessageBox.warning(
+                self,
+                "Unable to open output folder",
+                "The output folder could not be opened by the operating system.",
+            )
+
     def closeEvent(self, event: QCloseEvent) -> None:
+        if self._thread is not None:
+            if self._thread.isRunning():
+                self._close_decision_pending = True
+                choice = QMessageBox.question(
+                    self,
+                    "Processing in progress",
+                    "Cancel the batch and close after the current operation?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                self._close_decision_pending = False
+                if choice != QMessageBox.StandardButton.Yes:
+                    event.ignore()
+                    if self._completion_deferred:
+                        self._completion_deferred = False
+                        self._show_batch_result()
+                    return
+                self._close_when_done = True
+                token = self._cancellation_token
+                if token is not None:
+                    token.cancel()
+                self.cancel_button.setEnabled(False)
+                self.progress_label.setText("Cancelling before the application closes…")
+                event.ignore()
+                if self._thread is None:
+                    QTimer.singleShot(0, self.close)
+                return
+            self._close_when_done = True
+            event.ignore()
+            return
         self.settings.set_recursive_scan(self.recursive_checkbox.isChecked())
         self.settings.set_window_geometry(self.saveGeometry())
         self.password_list.clear_passwords()

@@ -198,6 +198,58 @@ All checks ran on Windows with Python 3.12.10 and PySide6/Qt 6.12.1.
 
 GUI tests cover file/folder selection, recursive discovery, drag and drop,
 output-directory selection, validation, password visibility/editing/removal,
-theme changes, and non-secret settings persistence. The M3 branch has not been
-pushed, so no M3 GitHub Actions run has been triggered. macOS and Linux GUI
-behavior remain unverified in this milestone.
+theme changes, and non-secret settings persistence. PR #5 was merged into
+`main`; both GitHub Actions validation runs passed. macOS and Linux GUI behavior
+remain unverified.
+
+## M4 — GUI Integration and Responsive Processing
+
+**Status:** Complete locally.
+
+Connected the Unlock action to sequential batch processing through a `QObject`
+worker on a dedicated `QThread`. Queued signals report discovered batch size,
+the active file, terminal per-file results, and progress without mutating
+widgets off the GUI thread. Processing controls prevent concurrent batches;
+controls are restored after completion so another batch can be started. The
+completion summary includes per-status counts and elapsed time, and the output
+directory can be opened through the operating system. The summary also lists
+up to ten failed filenames with controlled, per-file reasons; further failures
+remain available in their file-row tooltips. It does not display passwords,
+raw exception text, or full input paths.
+
+Cancellation uses a thread-safe token checked between files, during password
+authentication, and around temporary output generation, verification, and
+publication. In-flight pikepdf calls are not interrupted; temporary output is
+cleaned if cancellation prevents publication. Closing during work prompts for
+cancellation and defers window shutdown until the worker thread finishes,
+including when completion occurs during the nested confirmation dialog.
+Passwords are cleared from the GUI when processing starts and the worker drops
+its password tuple on exit. Unexpected worker failures are reported without
+displaying exception text.
+
+### M4 local validation
+
+All checks ran on Windows with Python 3.12.10, PySide6/Qt 6.12.1, and pikepdf
+10.18.3.
+
+| Check | Result |
+|---|---|
+| `pytest --cov=pdf_unlocker --cov-report=term-missing -q` | 127 passed; 90% overall coverage |
+| `ruff check src tests` | Passed |
+| `ruff format --check src tests` | Passed |
+| `mypy src` | Passed |
+
+Tests cover worker-thread execution and GUI responsiveness, queued UI updates,
+cancellation, password secrecy, real PDF unlocking and reruns, output opening,
+worker failure sanitization, and shutdown races. A GUI-to-engine regression
+test now verifies multiple PDFs with exact whitespace and Unicode passwords,
+Unicode input/output paths, and preserved output page counts. Failure-report
+tests cover wrong passwords and corrupt PDFs without exposing candidate
+passwords. Core tests cover cancellation before authentication, between
+password attempts, and after writing but before publication.
+
+PR #6 contains M4; its initial CI runs and the follow-up diagnostics commit's
+push and pull-request validation runs passed.
+macOS and Linux M4 behavior remain unverified. Cancellation cannot interrupt a
+pikepdf operation already in progress, and a publication already underway may
+complete successfully before cancellation takes effect.

@@ -69,6 +69,8 @@ def test_batch_isolates_per_file_failures_and_reports_ordered_progress(
         source.write_bytes(b"pdf")
     calls: list[Path] = []
     progress: list[tuple[int, int, Path, FileStatus]] = []
+    started: list[Path] = []
+    batch_sizes: list[int] = []
 
     def fake_unlock(
         source: Path,
@@ -90,16 +92,23 @@ def test_batch_isolates_per_file_failures_and_reports_ordered_progress(
     ) -> None:
         progress.append((completed, total, result.source, result.status))
 
+    def on_file_started(source: Path) -> None:
+        started.append(source)
+
     monkeypatch.setattr(batch_processor, "unlock_pdf", fake_unlock)
 
     summary = batch_processor.process_batch(
         sources,
         tmp_path / "output",
         ("  exact password  ",),
+        batch_started_callback=batch_sizes.append,
+        file_started_callback=on_file_started,
         progress_callback=on_progress,
     )
 
     assert calls == list(sources)
+    assert started == list(sources)
+    assert batch_sizes == [3]
     assert progress == [
         (1, 3, sources[0], FileStatus.UNLOCKED),
         (2, 3, sources[1], FileStatus.IO_ERROR),
@@ -322,9 +331,11 @@ def test_batch_cancellation_marks_unprocessed_files(
         _passwords: tuple[str, ...],
         *,
         destination: Path | None = None,
+        cancellation_token: batch_processor.CancellationToken | None = None,
     ) -> ProcessingResult:
         calls.append(source)
         assert destination is not None
+        assert cancellation_token is token
         result = ProcessingResult(source, destination, FileStatus.UNLOCKED)
         if len(calls) == 1:
             token.cancel()
@@ -427,17 +438,21 @@ def test_empty_batch_has_zero_counts_and_no_progress_events(
     tmp_path: Path,
 ) -> None:
     progress: list[ProcessingResult] = []
+    batch_sizes: list[int] = []
 
     summary = batch_processor.process_batch(
         (),
         tmp_path,
         (),
+        batch_started_callback=batch_sizes.append,
         progress_callback=lambda _completed, _total, result: progress.append(result),
     )
 
     assert summary.total == 0
     assert summary.failed == 0
     assert summary.cancelled == 0
+    assert summary.elapsed_seconds >= 0
+    assert batch_sizes == [0]
     assert progress == []
 
 
