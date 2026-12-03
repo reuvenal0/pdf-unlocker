@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from pdf_unlocker.core import output_service
+from pdf_unlocker.core.cancellation import CancellationToken
 from pdf_unlocker.models import FileStatus, ProcessingResult
 
 if TYPE_CHECKING:
@@ -33,8 +34,17 @@ def _open_pdf(source: Path, password: str) -> pikepdf.Pdf:
 def _authenticate_source(
     source: Path,
     passwords: tuple[str, ...],
+    cancellation_token: CancellationToken | None = None,
 ) -> _AuthenticationOutcome:
     import pikepdf
+
+    if cancellation_token is not None and cancellation_token.is_cancelled:
+        return _authentication_failure(
+            source,
+            FileStatus.CANCELLED,
+            0,
+            "Processing was cancelled.",
+        )
 
     try:
         with _open_pdf(source, "") as probe:
@@ -68,6 +78,13 @@ def _authenticate_source(
     attempts = 0
     seen_passwords: set[str] = set()
     for password in passwords:
+        if cancellation_token is not None and cancellation_token.is_cancelled:
+            return _authentication_failure(
+                source,
+                FileStatus.CANCELLED,
+                attempts,
+                "Processing was cancelled.",
+            )
         if password in seen_passwords:
             continue
         seen_passwords.add(password)
@@ -76,6 +93,13 @@ def _authenticate_source(
         try:
             pdf = _open_pdf(source, password)
         except pikepdf.PasswordError:
+            if cancellation_token is not None and cancellation_token.is_cancelled:
+                return _authentication_failure(
+                    source,
+                    FileStatus.CANCELLED,
+                    attempts,
+                    "Processing was cancelled.",
+                )
             continue
         except OSError:
             return _authentication_failure(
@@ -105,8 +129,23 @@ def _authenticate_source(
                 attempts=attempts,
             )
 
+        if cancellation_token is not None and cancellation_token.is_cancelled:
+            pdf.close()
+            return _authentication_failure(
+                source,
+                FileStatus.CANCELLED,
+                attempts,
+                "Processing was cancelled.",
+            )
         return _AuthenticationOutcome(pdf=pdf, result=None, attempts=attempts)
 
+    if cancellation_token is not None and cancellation_token.is_cancelled:
+        return _authentication_failure(
+            source,
+            FileStatus.CANCELLED,
+            attempts,
+            "Processing was cancelled.",
+        )
     return _authentication_failure(
         source,
         FileStatus.WRONG_PASSWORD,
@@ -131,6 +170,16 @@ def _authentication_failure(
             error=error,
         ),
         attempts=attempts,
+    )
+
+
+def _cancelled_result(source: Path, attempts: int = 0) -> ProcessingResult:
+    return ProcessingResult(
+        source=source,
+        destination=None,
+        status=FileStatus.CANCELLED,
+        attempts=attempts,
+        error="Processing was cancelled.",
     )
 
 
@@ -179,7 +228,10 @@ def unlock_pdf(
     passwords: tuple[str, ...],
     *,
     destination: Path | None = None,
+    cancellation_token: CancellationToken | None = None,
 ) -> ProcessingResult:
+    if cancellation_token is not None and cancellation_token.is_cancelled:
+        return _cancelled_result(source)
     destination = destination or output_directory / source.name
 
     try:
@@ -229,10 +281,17 @@ def unlock_pdf(
             error="Unable to prepare the output location.",
         )
 
-    authentication = _authenticate_source(source, passwords)
+    if cancellation_token is None:
+        authentication = _authenticate_source(source, passwords)
+    else:
+        authentication = _authenticate_source(source, passwords, cancellation_token)
     if authentication.result is not None:
         return authentication.result
     assert authentication.pdf is not None
+
+    if cancellation_token is not None and cancellation_token.is_cancelled:
+        authentication.pdf.close()
+        return _cancelled_result(source, authentication.attempts)
 
     import pikepdf
 
@@ -242,16 +301,26 @@ def unlock_pdf(
         with authentication.pdf as pdf:
             expected_page_count = len(pdf.pages)
             temporary = output_service.create_temporary_output(output_directory)
-            pdf.save(temporary, encryption=False)
+            if cancellation_token is not None and cancellation_token.is_cancelled:
+                result = _cancelled_result(source, authentication.attempts)
+            else:
+                pdf.save(temporary, encryption=False)
         assert temporary is not None
-        _verify_output(temporary, expected_page_count)
-        output_service.publish_output(temporary, destination)
-        result = ProcessingResult(
-            source=source,
-            destination=destination,
-            status=FileStatus.UNLOCKED,
-            attempts=authentication.attempts,
-        )
+        if result is None and cancellation_token is not None:
+            if cancellation_token.is_cancelled:
+                result = _cancelled_result(source, authentication.attempts)
+        if result is None:
+            _verify_output(temporary, expected_page_count)
+            if cancellation_token is not None and cancellation_token.is_cancelled:
+                result = _cancelled_result(source, authentication.attempts)
+        if result is None:
+            output_service.publish_output(temporary, destination)
+            result = ProcessingResult(
+                source=source,
+                destination=destination,
+                status=FileStatus.UNLOCKED,
+                attempts=authentication.attempts,
+            )
     except FileExistsError:
         result = ProcessingResult(
             source=source,

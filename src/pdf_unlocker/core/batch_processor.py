@@ -4,29 +4,16 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from pathlib import Path
-from threading import Event
+from time import perf_counter
 
+from pdf_unlocker.core.cancellation import CancellationToken
 from pdf_unlocker.core.discovery import discover_pdfs
 from pdf_unlocker.core.pdf_engine import unlock_pdf
 from pdf_unlocker.models import BatchSummary, FileStatus, ProcessingResult
 
 ProgressCallback = Callable[[int, int, ProcessingResult], None]
-
-
-class CancellationToken:
-    """Thread-safe cancellation signal checked between PDF operations."""
-
-    def __init__(self) -> None:
-        self._event = Event()
-
-    def cancel(self) -> None:
-        """Request cancellation of work that has not started yet."""
-        self._event.set()
-
-    @property
-    def is_cancelled(self) -> bool:
-        """Whether cancellation has been requested."""
-        return self._event.is_set()
+BatchStartedCallback = Callable[[int], None]
+FileStartedCallback = Callable[[Path], None]
 
 
 def _cancelled_result(source: Path) -> ProcessingResult:
@@ -78,14 +65,21 @@ def process_batch(
     *,
     recursive: bool = False,
     cancellation_token: CancellationToken | None = None,
+    batch_started_callback: BatchStartedCallback | None = None,
+    file_started_callback: FileStartedCallback | None = None,
     progress_callback: ProgressCallback | None = None,
 ) -> BatchSummary:
     """Discover and process PDF files sequentially, isolating terminal results."""
+    started_at = perf_counter()
     discovery = discover_pdfs(inputs, recursive=recursive)
-    token = cancellation_token or CancellationToken()
+    token = (
+        cancellation_token if cancellation_token is not None else CancellationToken()
+    )
     results: list[ProcessingResult] = []
     total = len(discovery.errors) + len(discovery.files)
     reserved_names: set[str] = set()
+    if batch_started_callback is not None:
+        batch_started_callback(total)
 
     def record(result: ProcessingResult) -> None:
         results.append(result)
@@ -128,13 +122,27 @@ def process_batch(
         except (OSError, RuntimeError):
             record(_output_error(source))
             continue
+        if file_started_callback is not None:
+            file_started_callback(source)
+        if token.is_cancelled:
+            record(_cancelled_result(source))
+            continue
         try:
-            result = unlock_pdf(
-                source,
-                output_directory,
-                passwords,
-                destination=destination,
-            )
+            if cancellation_token is None:
+                result = unlock_pdf(
+                    source,
+                    output_directory,
+                    passwords,
+                    destination=destination,
+                )
+            else:
+                result = unlock_pdf(
+                    source,
+                    output_directory,
+                    passwords,
+                    destination=destination,
+                    cancellation_token=token,
+                )
         except Exception:
             result = ProcessingResult(
                 source=source,
@@ -144,4 +152,4 @@ def process_batch(
             )
         record(result)
 
-    return BatchSummary(tuple(results))
+    return BatchSummary(tuple(results), elapsed_seconds=perf_counter() - started_at)
