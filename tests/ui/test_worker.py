@@ -1,5 +1,7 @@
 """Tests for responsive, cancellable batch processing in a QThread."""
 
+import errno
+import sys
 import threading
 from pathlib import Path
 
@@ -10,6 +12,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QLineEdit, QMessageBox
 
 from pdf_unlocker.config.settings import SettingsStore
+from pdf_unlocker.core import output_service
 from pdf_unlocker.core.batch_processor import CancellationToken
 from pdf_unlocker.core.discovery import DiscoveryResult
 from pdf_unlocker.models import BatchSummary, FileStatus, ProcessingResult
@@ -110,10 +113,15 @@ def test_worker_keeps_gui_responsive_and_cancels_cooperatively(
     original_height = window.minimumSizeHint().height()
     for _ in range(15):
         window.password_list.add_password()
+    passwords = window.password_list.passwords()
     window.show()
     window.activateWindow()
     window.layout().activate()
     assert window.minimumSizeHint().height() <= original_height + 150
+    assert window.validation_label.isVisible()
+    assert not window.progress_label.isVisible()
+    assert not window.progress_bar.isVisible()
+    assert not window.cancel_button.isVisible()
     window.unlock_button.setFocus()
     assert window.focusWidget() is window.unlock_button
     qtbot.keyClick(window.unlock_button, Qt.Key.Key_Space)
@@ -126,7 +134,14 @@ def test_worker_keeps_gui_responsive_and_cancels_cooperatively(
     assert not window.unlock_button.isEnabled()
     assert not window.open_output_button.isEnabled()
     assert window.cancel_button.isEnabled()
-    assert window.password_list.passwords() == ()
+    assert window.cancel_button.isVisible()
+    assert window.progress_label.isVisible()
+    assert window.progress_bar.isVisible()
+    assert not window.validation_label.isVisible()
+    assert window.password_list.passwords() == passwords
+    window.resize(560, 480)
+    assert window.cancel_button.isVisible()
+    assert window.progress_bar.isVisible()
     qtbot.waitUntil(
         lambda: (
             window.file_table.item(0, 2).data(Qt.ItemDataRole.UserRole)
@@ -146,6 +161,9 @@ def test_worker_keeps_gui_responsive_and_cancels_cooperatively(
     qtbot.keyClick(window.cancel_button, Qt.Key.Key_Space)
     assert token.is_cancelled
     assert window._thread.isRunning()
+    assert "Cancelling" in window.progress_label.text()
+    assert window.cancel_button.isVisible()
+    assert not window.cancel_button.isEnabled()
 
     release.set()
     qtbot.waitUntil(lambda: window._thread is None, timeout=5000)
@@ -156,8 +174,13 @@ def test_worker_keeps_gui_responsive_and_cancels_cooperatively(
     assert status_item.data(Qt.ItemDataRole.UserRole) == FileStatus.CANCELLED
     assert window.add_files_button.isEnabled()
     assert window.password_list.isEnabled()
-    assert not window.unlock_button.isEnabled()
+    assert window.password_list.passwords() == passwords
+    assert window.unlock_button.isEnabled()
     assert window.open_output_button.isEnabled()
+    assert not window.cancel_button.isVisible()
+    assert not window.progress_bar.isVisible()
+    assert window.validation_label.isVisible()
+    assert "1 cancelled" in window.progress_label.text()
     assert worker_thread_ids and worker_thread_ids[0] != gui_thread_id
     assert status_thread_ids and all(
         thread_id == gui_thread_id for thread_id in status_thread_ids
@@ -216,8 +239,10 @@ def test_real_batch_runs_in_worker_and_can_be_restarted(
     window.add_paths([source])
     window.password_list.add_password()
     password = window.findChild(QLineEdit, "passwordInput")
-    assert password is not None
+    nickname = window.findChild(QLineEdit, "passwordNickname")
+    assert password is not None and nickname is not None
     password.setText(password_value)
+    nickname.setText("Test document")
     output = tmp_path / "output"
     output.mkdir()
     window.output_directory.setText(str(output))
@@ -250,19 +275,21 @@ def test_real_batch_runs_in_worker_and_can_be_restarted(
     assert window.progress_bar.value() == 1
     assert summaries and "Unlocked: 1" in summaries[0]
     assert password_value not in repr(summaries)
-    assert window.unlock_button.isEnabled() is False
-
-    window.password_list.add_password()
-    password = window.findChild(QLineEdit, "passwordInput")
-    assert password is not None
-    password.setText(password_value)
+    assert window.password_list.passwords() == (password_value,)
+    assert password.echoMode() is QLineEdit.EchoMode.Password
+    assert nickname.text() == "Test document"
     assert window.unlock_button.isEnabled()
+
     window.unlock_button.click()
     qtbot.waitUntil(lambda: window._thread is None, timeout=10000)
     qtbot.waitUntil(lambda: not window.findChildren(QThread), timeout=5000)
     assert (output / "locked (2).pdf").is_file()
     assert window.file_table.item(0, 3).text() == "locked (2).pdf"
     assert len(summaries) == 2
+
+    window.password_list.clear_button.click()
+    assert window.password_list.passwords() == ()
+    assert not window.unlock_button.isEnabled()
 
     window.open_output_button.click()
     assert len(opened_urls) == 1
@@ -341,6 +368,54 @@ def test_gui_batch_unlocks_multiple_exact_passwords(
         status_item = window.file_table.item(matching_row, 2)
         assert status_item is not None
         assert status_item.data(Qt.ItemDataRole.UserRole) == FileStatus.UNLOCKED
+
+
+@pytest.mark.parametrize("operation", ["create_temporary_output", "publish_output"])
+def test_output_permission_denial_explains_how_to_retry(
+    qtbot, tmp_path: Path, monkeypatch, operation: str
+) -> None:
+    source = tmp_path / "locked.pdf"
+    with pikepdf.Pdf.new() as pdf:
+        pdf.add_blank_page()
+        pdf.save(
+            source,
+            encryption=pikepdf.Encryption(owner="owner", user="example", R=6),
+        )
+    original = source.read_bytes()
+    output = tmp_path / "output"
+    output.mkdir()
+    window = MainWindow(_settings(tmp_path))
+    qtbot.addWidget(window)
+    window.add_paths([source])
+    window.password_list.add_password()
+    password = window.findChild(QLineEdit, "passwordInput")
+    assert password is not None
+    password.setText("example")
+    window.output_directory.setText(str(output))
+
+    def denied(*_args: Path) -> None:
+        raise PermissionError(errno.EACCES, "private output failure", str(output))
+
+    monkeypatch.setattr(output_service, operation, denied)
+    summaries: list[str] = []
+    monkeypatch.setattr(
+        QMessageBox, "information", lambda _parent, _title, text: summaries.append(text)
+    )
+
+    qtbot.waitUntil(window.unlock_button.isEnabled, timeout=3000)
+    window.unlock_button.click()
+    qtbot.waitUntil(lambda: bool(summaries), timeout=5000)
+    info = window.file_table.item(0, 2)
+    assert info is not None
+    assert info.data(Qt.ItemDataRole.UserRole) == FileStatus.IO_ERROR
+    for message in (info.toolTip(), summaries[0]):
+        assert "Access to the output folder was denied." in message
+        assert "Choose another writable output folder." in message
+        assert ("Controlled folder access" in message) == (sys.platform == "win32")
+        assert str(output) not in message
+        assert "private output failure" not in message
+    assert list(output.iterdir()) == []
+    assert source.read_bytes() == original
 
 
 def test_batch_summary_shows_sanitized_per_file_failure_reasons(
@@ -454,6 +529,7 @@ def test_worker_failure_is_sanitized_and_restores_processing_state(
     qtbot.waitUntil(lambda: not window.findChildren(QThread), timeout=5000)
 
     assert window.add_files_button.isEnabled()
+    assert window.password_list.passwords() == ("test-password",)
     assert failure_messages
     assert "private-password-in-exception" not in repr(failure_messages)
     status_item = window.file_table.item(0, 2)

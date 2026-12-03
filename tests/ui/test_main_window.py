@@ -3,9 +3,9 @@
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QMimeData, QPointF, QSettings, Qt, QTimer, QUrl
+from PySide6.QtCore import QMimeData, QPoint, QPointF, QSettings, Qt, QTimer, QUrl
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QPalette
-from PySide6.QtWidgets import QApplication, QFileDialog, QLineEdit
+from PySide6.QtWidgets import QApplication, QFileDialog, QLineEdit, QScrollArea
 
 from pdf_unlocker.config.settings import SettingsStore, Theme
 from pdf_unlocker.ui import file_table
@@ -139,18 +139,20 @@ def test_validation_password_session_and_theme_settings(
     assert not window.unlock_button.isEnabled()
     window.password_list.add_password()
     password = window.findChild(QLineEdit, "passwordInput")
-    assert password is not None
+    nickname = window.findChild(QLineEdit, "passwordNickname")
+    assert password is not None and nickname is not None
     password.setText("not-persisted")
+    nickname.setText("session-label")
     assert not window.unlock_button.isEnabled()
     window.output_directory.setText(str(output))
 
     assert window.unlock_button.isEnabled()
     window.theme_combo.setCurrentIndex(window.theme_combo.findData(Theme.DARK))
     assert store.theme() is Theme.DARK
-    assert qapp.palette().color(QPalette.ColorRole.Window).name() == "#20262d"
+    assert qapp.palette().color(QPalette.ColorRole.Window).name() == "#111321"
 
     window.theme_combo.setCurrentIndex(window.theme_combo.findData(Theme.LIGHT))
-    assert qapp.palette().color(QPalette.ColorRole.Window).name() == "#f5f7fa"
+    assert qapp.palette().color(QPalette.ColorRole.Window).name() == "#f4f5fa"
     window.theme_combo.setCurrentIndex(window.theme_combo.findData(Theme.SYSTEM))
     assert store.theme() is Theme.SYSTEM
     assert not window.windowIcon().isNull()
@@ -158,13 +160,115 @@ def test_validation_password_session_and_theme_settings(
     window.close()
 
     assert window.password_list.passwords() == ()
+    assert nickname.text() == ""
     assert set(settings.allKeys()) == {
         "preferences/recursive",
         "preferences/theme",
         "window/geometry",
     }
     settings.sync()
-    assert "not-persisted" not in Path(settings.fileName()).read_text(encoding="utf-8")
+    saved_settings = Path(settings.fileName()).read_text(encoding="utf-8")
+    assert "not-persisted" not in saved_settings
+    assert "session-label" not in saved_settings
+
+
+def test_system_theme_updates_when_platform_appearance_changes(
+    qtbot, qapp: QApplication, tmp_path: Path, monkeypatch
+) -> None:
+    store, _settings_file = _settings(tmp_path)
+    hints = qapp.styleHints()
+    scheme = Qt.ColorScheme.Unknown
+    monkeypatch.setattr(hints, "colorScheme", lambda: scheme)
+    window = MainWindow(store)
+    qtbot.addWidget(window)
+
+    assert qapp.palette().window().color().name() == "#f4f5fa"
+
+    scheme = Qt.ColorScheme.Dark
+    hints.colorSchemeChanged.emit(scheme)
+    assert qapp.palette().window().color().name() == "#111321"
+    assert store.theme() is Theme.SYSTEM
+    assert window.theme_combo.currentData() == Theme.SYSTEM
+
+    window.theme_combo.setCurrentIndex(window.theme_combo.findData(Theme.DARK))
+    scheme = Qt.ColorScheme.Light
+    hints.colorSchemeChanged.emit(scheme)
+    assert qapp.palette().window().color().name() == "#111321"
+
+    window.theme_combo.setCurrentIndex(window.theme_combo.findData(Theme.SYSTEM))
+    assert qapp.palette().window().color().name() == "#f4f5fa"
+
+
+def test_workspace_reflows_with_the_same_batch_controls(qtbot, tmp_path: Path) -> None:
+    source = tmp_path / "queued.pdf"
+    source.touch()
+    store, _settings_file = _settings(tmp_path)
+    window = MainWindow(store)
+    qtbot.addWidget(window)
+    window.show()
+    workspace = window.findChild(QScrollArea, "workspace")
+    assert workspace is not None
+    documents = window.drop_zone.parentWidget()
+    passwords = window.password_list.parentWidget()
+    footer = window.unlock_button.parentWidget()
+    assert documents is not None and passwords is not None and footer is not None
+
+    def side_by_side() -> bool:
+        return (
+            passwords.mapTo(window, QPoint()).x()
+            > documents.mapTo(window, QPoint()).x()
+        )
+
+    qtbot.waitUntil(side_by_side)
+    assert window.size().toTuple() == (1120, 720)
+    assert not window.file_table.isVisible()
+    empty_drop_height = window.drop_zone.height()
+
+    window.add_paths([source])
+    window.password_list.add_password()
+    editor = window.findChild(QLineEdit, "passwordInput")
+    assert editor is not None
+    editor.setText("  sample passphrase  ")
+    window.output_directory.setText(str(tmp_path))
+    qtbot.waitUntil(window.unlock_button.isEnabled)
+    qtbot.waitUntil(lambda: window.drop_zone.height() < empty_drop_height)
+    assert window.file_table.isVisible()
+
+    window.resize(999, 720)
+    qtbot.waitUntil(lambda: not side_by_side())
+    window.resize(560, 480)
+    qtbot.waitUntil(lambda: workspace.verticalScrollBar().maximum() > 0)
+    assert passwords.mapTo(window, QPoint()).y() > documents.mapTo(window, QPoint()).y()
+    assert window.rect().contains(footer.geometry().bottomRight())
+    assert window.unlock_button.isVisible()
+    assert window.file_table.input_paths == (source,)
+    assert editor.text() == "  sample passphrase  "
+    assert editor.echoMode() is QLineEdit.EchoMode.Password
+    assert window.output_directory.text() == str(tmp_path)
+    assert window.unlock_button.isEnabled()
+
+    window.activateWindow()
+    add_password = window.password_list.add_button
+    clear_passwords = window.password_list.clear_button
+    add_password.setFocus()
+    qtbot.waitUntil(add_password.hasFocus)
+    qtbot.keyClick(add_password, Qt.Key.Key_Tab)
+    assert window.focusWidget() is clear_passwords
+    qtbot.keyClick(clear_passwords, Qt.Key.Key_Tab)
+    assert window.focusWidget() is editor
+    qtbot.keyClick(editor, Qt.Key.Key_Tab)
+    assert window.focusWidget().accessibleName() == "Nickname for password 1 (optional)"
+    qtbot.keyClick(window.focusWidget(), Qt.Key.Key_Tab)
+    assert window.focusWidget().accessibleName() == "Show password 1"
+    qtbot.keyClick(window.focusWidget(), Qt.Key.Key_Tab)
+    assert window.focusWidget().accessibleName() == "Remove password 1"
+    qtbot.keyClick(window.focusWidget(), Qt.Key.Key_Tab)
+    assert window.focusWidget() is window.output_directory
+
+    window.resize(1000, 720)
+    qtbot.waitUntil(side_by_side)
+    assert window.findChild(QLineEdit, "passwordInput") is editor
+    assert window.unlock_button.isEnabled()
 
 
 def test_slow_discovery_keeps_gui_responsive_and_discards_stale_rows(

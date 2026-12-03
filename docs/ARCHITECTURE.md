@@ -28,18 +28,26 @@ See [Security](SECURITY.md) for output verification and cleanup.
 
 ## Desktop state and packaging
 
+The main window keeps its header and batch footer outside a scrollable Qt
+Widgets workspace. From 960 logical pixels of available workspace width, the
+queue sits beside the password and output panels. Below that width, the
+same widgets stack vertically. The footer presents validation while idle,
+progress and cancellation during processing, and the result after completion.
+
 Non-secret preferences are stored through `QSettings` in
 `pdf_unlocker.config.settings`. The settings interface exposes only the theme,
-recursive-scan preference, and window geometry; passwords and selected file
-paths are not persisted. Light and dark themes apply explicit palettes, while
-system theme mode leaves palette colors to the Qt platform integration.
+recursive-scan preference, and window geometry. Passwords and selected file
+paths are held in memory. One bundled stylesheet uses the Light and Dark
+palette values. System mode follows Qt's platform color-scheme signal and uses
+Light when the platform supplies no preference.
 
 The synchronous, Qt-independent batch processor runs in a `QObject` moved to a
 dedicated `QThread`. Queued worker signals carry progress and per-file results
 back to the GUI thread. A thread-safe cancellation token is checked at safe
 boundaries in batch processing and PDF handling; active pikepdf calls are not
-interrupted. The worker releases its password tuple on exit, while the GUI
-clears the password fields and their undo history when entries are removed.
+interrupted. Each worker receives a snapshot of the password entries and
+releases it on exit. The GUI retains passwords and nicknames between batches
+and clears both fields and their undo history when entries are removed.
 
 The PyInstaller spec packages the application resources, Qt imports and
 platform plugins, pikepdf native dependencies, and a build-environment-specific

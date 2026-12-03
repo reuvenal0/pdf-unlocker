@@ -1,48 +1,245 @@
-QGroupBox {
-    font-weight: bold;
-    border: 1px solid palette(mid);
-    border-radius: 6px;
-    margin-top: 8px;
-    padding: 10px 8px 8px 8px;
+QWidget#appCanvas,
+QWidget#workspaceContents,
+QScrollArea#workspace {
+    background-color: $canvas;
 }
 
-QGroupBox::title {
-    subcontrol-origin: margin;
-    left: 8px;
-    padding: 0 4px;
-}
-
-QPushButton {
-    padding: 6px 12px;
-    border: 1px solid palette(mid);
-    border-radius: 4px;
-    background-color: palette(button);
-    color: palette(button-text);
-}
-
-QPushButton:hover {
-    border-color: palette(highlight);
-}
-
-QPushButton:disabled {
-    color: palette(mid);
-}
-
-QLineEdit, QComboBox, QTableWidget {
-    padding: 5px;
-    border: 1px solid palette(mid);
-    border-radius: 4px;
-    background-color: palette(base);
-    color: palette(text);
-}
-
-QFrame#dropZone {
-    border: 2px dashed palette(mid);
-    border-radius: 8px;
-    background-color: palette(alternate-base);
+QFrame[panel="true"],
+QFrame#actionFooter {
+    background-color: $surface;
+    border: 1px solid $border;
+    border-radius: 14px;
 }
 
 QLabel#windowTitle {
-    font-size: 18pt;
-    font-weight: bold;
+    font-size: 21pt;
+    font-weight: 700;
+}
+
+QLabel#sectionTitle {
+    font-size: 13pt;
+    font-weight: 700;
+}
+
+QLabel#dropTitle,
+QLabel#progressMessage {
+    font-weight: 600;
+}
+
+QLabel#secondaryText,
+QLabel#passwordIndex,
+QLabel#validationMessage {
+    color: $muted;
+}
+
+QLabel#queueCount {
+    color: $muted;
+    background-color: $raised;
+    border: 1px solid $border;
+    border-radius: 8px;
+    padding: 4px 8px;
+}
+
+QFrame#dropZone {
+    background-color: $drop;
+    border: 1px dashed $drop_border;
+    border-radius: 11px;
+}
+
+QFrame#dropZone[dragActive="true"] {
+    background-color: $tint;
+    border: 1px solid $focus;
+}
+
+QPushButton,
+QComboBox,
+QLineEdit {
+    min-height: 18px;
+    padding: 5px 10px;
+    border: 2px solid $control_border;
+    border-radius: 7px;
+    background-color: $input;
+}
+
+QPushButton {
+    font-weight: 600;
+}
+
+QPushButton:hover,
+QComboBox:hover {
+    background-color: $raised;
+}
+
+QPushButton:pressed {
+    background-color: $tint;
+}
+
+QPushButton[quiet="true"] {
+    background-color: transparent;
+    color: $muted;
+    border-color: transparent;
+}
+
+QPushButton[quiet="true"]:hover {
+    background-color: $raised;
+    color: $text;
+}
+
+QPushButton#removeFileButton {
+    padding: 0;
+    font-size: 13pt;
+}
+
+QPushButton#unlockButton {
+    min-height: 23px;
+    padding-left: 17px;
+    padding-right: 17px;
+    background-color: $primary;
+    border-color: $primary;
+    color: white;
+}
+
+QPushButton#unlockButton:hover {
+    background-color: $primary_hover;
+    border-color: $primary_hover;
+}
+
+QPushButton#unlockButton:pressed {
+    background-color: $primary_pressed;
+    border-color: $primary_pressed;
+}
+
+QPushButton:focus,
+QPushButton[quiet="true"]:focus,
+QPushButton#unlockButton:focus,
+QComboBox:focus,
+QLineEdit:focus {
+    border-color: $focus;
+}
+
+QPushButton#unlockButton:focus {
+    border-color: white;
+    outline: 2px solid $focus;
+}
+
+QPushButton:disabled,
+QPushButton#unlockButton:disabled,
+QComboBox:disabled,
+QLineEdit:disabled {
+    background-color: $disabled_fill;
+    border-color: $border;
+    color: $disabled_text;
+}
+
+QPushButton[quiet="true"]:disabled {
+    background-color: transparent;
+    border-color: transparent;
+    color: $disabled_text;
+}
+
+QComboBox#themeSelector {
+    min-width: 65px;
+    padding-right: 22px;
+}
+
+QComboBox::drop-down {
+    width: 26px;
+    border: 0;
+}
+
+QComboBox::down-arrow {
+    width: 0;
+    height: 0;
+}
+
+QComboBox QAbstractItemView {
+    background-color: $surface;
+    border: 1px solid $control_border;
+    selection-background-color: $selection;
+    selection-color: $text;
+}
+
+QCheckBox#recursiveScan {
+    spacing: 7px;
+    padding: 4px;
+    border: 2px solid transparent;
+    border-radius: 7px;
+}
+
+QCheckBox#recursiveScan:focus {
+    border-color: $focus;
+}
+
+QTableWidget#fileTable {
+    background-color: $input;
+    alternate-background-color: $raised;
+    selection-background-color: $selection;
+    selection-color: $text;
+    border: 1px solid $border;
+    border-radius: 8px;
+    outline: none;
+}
+
+QTableWidget#fileTable:focus {
+    border-color: $focus;
+}
+
+QTableWidget#fileTable::item {
+    padding: 4px 8px;
+}
+
+QHeaderView::section {
+    padding: 7px 8px;
+    background-color: $raised;
+    border: none;
+    border-bottom: 1px solid $border;
+    color: $muted;
+    font-weight: 600;
+}
+
+QScrollArea#passwordEntries,
+QWidget#passwordViewport,
+QWidget#passwordRows {
+    background-color: $surface;
+}
+
+QScrollBar:vertical {
+    width: 12px;
+    background: transparent;
+    margin: 2px;
+}
+
+QScrollBar:horizontal {
+    height: 12px;
+    background: transparent;
+    margin: 2px;
+}
+
+QScrollBar::handle {
+    background: $scroll_thumb;
+    border-radius: 4px;
+    min-width: 18px;
+    min-height: 18px;
+}
+
+QScrollBar::add-line,
+QScrollBar::sub-line,
+QScrollBar::add-page,
+QScrollBar::sub-page {
+    background: transparent;
+    width: 0;
+    height: 0;
+}
+
+QProgressBar {
+    min-height: 6px;
+    max-height: 6px;
+    border: 0;
+    border-radius: 3px;
+    background-color: $disabled_fill;
+}
+
+QProgressBar::chunk {
+    border-radius: 3px;
+    background-color: $primary;
 }
