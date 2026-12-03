@@ -248,8 +248,8 @@ tests cover wrong passwords and corrupt PDFs without exposing candidate
 passwords. Core tests cover cancellation before authentication, between
 password attempts, and after writing but before publication.
 
-PR #6 contains M4; its initial CI runs passed. Follow-up diagnostics and
-end-to-end coverage changes are being validated by CI on the next push.
+PR #6 contains M4; its initial CI runs and the follow-up diagnostics commit's
+push and pull-request validation runs passed.
 macOS and Linux M4 behavior remain unverified. Cancellation cannot interrupt a
 pikepdf operation already in progress, and a publication already underway may
 complete successfully before cancellation takes effect.
