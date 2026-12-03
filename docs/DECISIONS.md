@@ -25,3 +25,16 @@
   and `QStyleHints.colorSchemeChanged` in system mode.
 - Keep the Unlock button's M3 behavior limited to validation and an explicit
   notice; batch execution and worker lifecycle belong to M4.
+
+## M6
+
+- Build PyInstaller artifacts on their native operating system and
+  architecture; no cross-compilation is assumed.
+- Use a Windows one-file GUI executable and macOS/Linux application
+  distributions with their native bundled libraries. Keep Qt and pikepdf
+  resources inside the artifact and emit dependency notices alongside it.
+- Generate `.ico` and `.icns` files from the existing SVG during the build so
+  the source icon remains the single artwork source.
+- License PDF Unlocker project code under MIT. Third-party dependency terms
+  remain separate; packaging builds are validation artifacts, not authorization
+  to redistribute the application until those terms are reviewed.

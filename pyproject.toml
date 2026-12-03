@@ -7,9 +7,10 @@ name = "pdf-unlocker"
 version = "0.1.0"
 description = "An offline desktop application for unlocking authorized PDF files."
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "PySide6",
+    "PySide6-Essentials",
     "pikepdf",
 ]
 

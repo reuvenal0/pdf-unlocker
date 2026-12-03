@@ -256,7 +256,7 @@ complete successfully before cancellation takes effect.
 
 ## M5 — Quality, Security, and Integration Testing
 
-**Status:** Complete locally; not pushed.
+**Status:** Complete; PR #7 is merged into `main`.
 
 Reviewed password handling, temporary-file cleanup, no-clobber output
 publication, PDF error classification, path handling, batch/thread lifecycle,
@@ -297,9 +297,50 @@ All checks ran on Windows with Python 3.12.10, PySide6/Qt 6.12.1, and pikepdf
 | `mypy src` | Passed |
 | `python -m pip check` | No broken requirements |
 
-M5 was not pushed, so no M5 CI run has been triggered. Validation is local to
-Windows; Ubuntu CI passed on the merged M4 implementation, while macOS remains
-unverified. Python and Qt strings cannot be reliably zeroized from memory,
-pikepdf work cannot be interrupted mid-operation, and PDF parsing is not
-sandboxed or bounded by file-size or time limits. Windows temporary-file ACLs
-inherit from the selected output directory.
+PR #7 was merged and both CI `validate` checks passed. M5 local validation ran
+on Windows; macOS remains unverified. Python and Qt strings cannot be reliably
+zeroized from memory, pikepdf work cannot be interrupted mid-operation, and PDF
+parsing is not sandboxed or bounded by file-size or time limits. Windows
+temporary-file ACLs inherit from the selected output directory.
+
+## M6 — Cross-Platform Packaging
+
+**Status:** Windows x64 packaging implemented and locally smoke-tested;
+macOS/Linux targets configured but unverified.
+
+Added a PyInstaller spec and native-host build helper. Windows builds a
+windowless one-file x64 executable; macOS builds architecture-specific `.app`
+bundles and archives; Linux builds an x64 application directory and tarball.
+The build helper generates `.ico`/`.icns` resources from the existing SVG,
+includes packaged Qt/pikepdf and application resources, and emits a
+build-environment-specific `THIRD_PARTY_NOTICES.txt`. It refuses to overwrite
+existing final outputs. The MIT `LICENSE` accompanies each platform's
+distribution. A hidden `--packaging-smoke-test` initializes the packaged GUI
+resources and performs a real synthetic encrypted-PDF batch unlock, verifying
+the output and unchanged source.
+
+### M6 validation
+
+Validated locally on Windows 11 x64 with Python 3.12.10, PyInstaller 6.22.3,
+PySide6-Essentials 6.12.1, and pikepdf 10.18.3.
+
+| Check | Result |
+|---|---|
+| `python packaging/build.py` | Built 64 MB `PDF-Unlocker-Windows-x64.exe`; packaged GUI/resource/PDF smoke test passed |
+| `pytest --cov=pdf_unlocker --cov-report=term-missing -q` | 135 passed; 89% overall coverage |
+| Core coverage | 93% |
+| `ruff check .` | Passed |
+| `ruff format --check .` | Passed |
+| `mypy src` | Passed |
+| `python -m pip check` | No broken requirements |
+
+The Linux compatibility baseline is documented as Ubuntu 22.04 x86_64/glibc
+2.35; it has not been built or validated. macOS arm64/x64 are not built or
+validated. The Windows executable also passed the packaged smoke workflow
+using the native Windows Qt platform with Python directories removed from
+`PATH`. The build is unsigned. No public artifacts were released.
+
+The project code is licensed under MIT. Generated Python dependency notices do
+not yet constitute a complete Qt per-plugin/native-library compliance bundle;
+the exact Qt SBOMs, LGPL/GPL texts and relinking obligations, and Microsoft
+runtime terms require owner review before distribution.

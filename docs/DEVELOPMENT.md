@@ -53,3 +53,24 @@ pytest --cov=pdf_unlocker --cov-report=term-missing
 Ruff excludes the retained `unlock_pdfs.py` reference script from linting and
 formatting, and leaves the existing master implementation plan out of format
 checks. CI runs the project checks on Ubuntu with Python 3.12.
+
+## Build a packaged application
+
+Install the development dependencies, then run this command on the target
+operating system and architecture:
+
+```powershell
+python packaging/build.py
+```
+
+The script invokes `packaging/pdf_unlocker.spec`, generates platform icons and
+dependency notices, builds with PyInstaller, and runs the built application
+with `--packaging-smoke-test`. The smoke test loads the Qt window resources and
+unlocks a temporary synthetic encrypted PDF. Existing output artifacts are
+never overwritten.
+
+The native build creates a Windows x64 `.exe`, a macOS architecture-specific
+`.zip`, or a Linux x64 `.tar.gz`. Do not build an architecture from a different
+host. On Apple Silicon and Intel Macs, run the command on matching hardware to
+produce the corresponding bundle. See [Release](RELEASE.md) for baselines,
+system requirements, and signing/licensing limitations.
