@@ -12,11 +12,34 @@ from pdf_unlocker.models import FileStatus, ProcessingResult
 
 
 @dataclass(frozen=True, slots=True)
+class DiscoveredFile:
+    path: Path
+    details: os.stat_result
+
+    def is_unchanged(self) -> bool:
+        try:
+            current = self.path.stat()
+        except OSError:
+            return False
+        return stat.S_ISREG(current.st_mode) and _file_version(
+            current
+        ) == _file_version(self.details)
+
+
+def _file_version(details: os.stat_result) -> tuple[int, int, int, int]:
+    return details.st_dev, details.st_ino, details.st_size, details.st_mtime_ns
+
+
+@dataclass(frozen=True, slots=True)
 class DiscoveryResult:
     """PDF inputs and independent errors encountered while discovering them."""
 
-    files: tuple[Path, ...]
+    entries: tuple[DiscoveredFile, ...]
     errors: tuple[ProcessingResult, ...]
+
+    @property
+    def files(self) -> tuple[Path, ...]:
+        return tuple(entry.path for entry in self.entries)
 
 
 def _failure(path: Path, status: FileStatus, message: str) -> ProcessingResult:
@@ -28,9 +51,7 @@ def _failure(path: Path, status: FileStatus, message: str) -> ProcessingResult:
     )
 
 
-def _identity(path: Path) -> tuple[int, int] | str:
-    resolved = path.resolve(strict=True)
-    details = resolved.stat()
+def _identity(resolved: Path, details: os.stat_result) -> tuple[int, int] | str:
     if details.st_ino:
         return details.st_dev, details.st_ino
     return os.path.normcase(str(resolved))
@@ -42,9 +63,10 @@ def discover_pdfs(
     recursive: bool = False,
 ) -> DiscoveryResult:
     """Discover unique PDF files in input order without following directory links."""
-    files: list[Path] = []
+    files: list[DiscoveredFile] = []
     errors: list[ProcessingResult] = []
     identities: set[tuple[int, int] | str] = set()
+    visited_directories: set[tuple[int, int] | str] = set()
 
     def add_pdf(path: Path) -> None:
         if path.suffix.casefold() != ".pdf":
@@ -55,7 +77,11 @@ def discover_pdfs(
                     _failure(path, FileStatus.IO_ERROR, "Unable to read the input.")
                 )
                 return
-            identity = _identity(path)
+            resolved = path.resolve(strict=True)
+            details = resolved.stat()
+            if not stat.S_ISREG(details.st_mode):
+                raise OSError("Input is no longer a regular file.")
+            identity = _identity(resolved, details)
         except (OSError, RuntimeError):
             errors.append(
                 _failure(path, FileStatus.IO_ERROR, "Unable to read the input.")
@@ -63,13 +89,20 @@ def discover_pdfs(
             return
         if identity not in identities:
             identities.add(identity)
-            files.append(path)
+            files.append(DiscoveredFile(path, details))
 
     def scan_directory(root: Path) -> None:
         pending = [root]
         while pending:
             directory = pending.pop()
             try:
+                if directory.is_symlink() or directory.is_junction():
+                    continue
+                resolved = directory.resolve(strict=True)
+                identity = _identity(resolved, resolved.stat())
+                if identity in visited_directories:
+                    continue
+                visited_directories.add(identity)
                 children = sorted(
                     directory.iterdir(),
                     key=lambda child: (child.name.casefold(), child.name),
@@ -87,6 +120,8 @@ def discover_pdfs(
             subdirectories: list[Path] = []
             for child in children:
                 try:
+                    if child.is_junction():
+                        continue
                     if child.is_symlink():
                         if child.is_dir():
                             continue
@@ -126,14 +161,14 @@ def discover_pdfs(
 
     for path in inputs:
         try:
-            is_symlink = path.is_symlink()
+            is_link = path.is_symlink() or path.is_junction()
             mode = path.stat().st_mode
-            if is_symlink and stat.S_ISDIR(mode):
+            if is_link and stat.S_ISDIR(mode):
                 errors.append(
                     _failure(
                         path,
                         FileStatus.IO_ERROR,
-                        "Symbolic-link folders are not scanned.",
+                        "Linked folders are not scanned.",
                     )
                 )
             elif stat.S_ISDIR(mode):
@@ -156,4 +191,4 @@ def discover_pdfs(
                 _failure(path, FileStatus.IO_ERROR, "Unable to read the input.")
             )
 
-    return DiscoveryResult(files=tuple(files), errors=tuple(errors))
+    return DiscoveryResult(entries=tuple(files), errors=tuple(errors))

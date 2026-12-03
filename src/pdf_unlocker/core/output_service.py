@@ -1,6 +1,7 @@
 """Safe temporary-output and no-clobber publication helpers."""
 
 import os
+import sys
 import tempfile
 from pathlib import Path
 
@@ -13,8 +14,20 @@ class UnsafeDestinationError(ValueError):
     """The destination path is a symbolic link or cannot be resolved safely."""
 
 
-class TemporaryOutputCleanupError(OSError):
-    """A temporary output could not be removed safely."""
+def output_error_message(error: Exception, fallback: str) -> str:
+    """Describe an output failure without exposing paths or exception details."""
+    if not isinstance(error, PermissionError):
+        return fallback
+
+    message = (
+        "Access to the output folder was denied. Choose another writable output folder."
+    )
+    if sys.platform == "win32":
+        message += (
+            " Check Windows Security > Protection history for a "
+            "Controlled folder access block."
+        )
+    return message
 
 
 def validate_destination(source: Path, destination: Path) -> None:
@@ -60,20 +73,8 @@ def create_temporary_output(output_directory: Path) -> Path:
 
 
 def publish_output(temporary: Path, destination: Path) -> None:
+    """Publish the verified output. The caller owns temporary-file cleanup."""
     os.link(temporary, destination)
-    try:
-        temporary.unlink()
-    except OSError as cleanup_error:
-        try:
-            if os.path.samefile(temporary, destination):
-                destination.unlink()
-        except OSError as rollback_error:
-            raise TemporaryOutputCleanupError(
-                "Unable to clean up temporary output after publication."
-            ) from rollback_error
-        raise TemporaryOutputCleanupError(
-            "Unable to clean up temporary output after publication."
-        ) from cleanup_error
 
 
 def cleanup_temporary_output(temporary: Path) -> None:

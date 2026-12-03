@@ -242,9 +242,18 @@ def test_batch_isolates_a_destination_race_and_continues(
     assert (output_directory / "same.pdf").read_bytes() == b"concurrent output"
 
 
+@pytest.mark.parametrize(
+    ("error_type", "message"),
+    [
+        (PermissionError, "Access to the output folder was denied."),
+        (OSError, "Unable to prepare the output location."),
+    ],
+)
 def test_output_directory_scan_failure_is_reported_for_each_pdf(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    error_type: type[OSError],
+    message: str,
 ) -> None:
     output_directory = tmp_path / "output"
     output_directory.mkdir()
@@ -255,7 +264,7 @@ def test_output_directory_scan_failure_is_reported_for_each_pdf(
 
     def fail_output_scan(path: Path):
         if path == output_directory:
-            raise PermissionError("private output path")
+            raise error_type("private output path")
         return original_iterdir(path)
 
     monkeypatch.setattr(Path, "iterdir", fail_output_scan)
@@ -271,10 +280,10 @@ def test_output_directory_scan_failure_is_reported_for_each_pdf(
         FileStatus.IO_ERROR,
         FileStatus.IO_ERROR,
     ]
-    assert all(
-        result.error == "Unable to prepare the output location."
-        for result in summary.results
-    )
+    for result in summary.results:
+        assert result.error is not None
+        assert result.error.startswith(message)
+        assert "private output path" not in result.error
 
 
 def test_cancellation_during_output_scan_prevents_processing(
