@@ -42,8 +42,18 @@ def test_password_clear_erases_values(qtbot) -> None:
     row = widget.findChild(QLineEdit, "passwordInput")
     assert row is not None
     row.setText("session-only")
+    show_button = next(
+        button
+        for button in widget.findChildren(QPushButton)
+        if button.accessibleName() == "Show password"
+    )
+    show_button.click()
+    assert row.echoMode() is QLineEdit.EchoMode.Normal
 
     widget.clear_passwords()
 
     assert widget.passwords() == ()
+    assert row.text() == ""
+    assert row.echoMode() is QLineEdit.EchoMode.Password
+    row.undo()
     assert row.text() == ""

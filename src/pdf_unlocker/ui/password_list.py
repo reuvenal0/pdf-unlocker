@@ -106,6 +106,7 @@ class PasswordListWidget(QWidget):
             return
         self._rows.remove(row)
         self._rows_layout.removeWidget(row)
-        row.editor.clear()
+        row.editor.setEchoMode(QLineEdit.EchoMode.Password)
+        row.editor.setText("")
         row.deleteLater()
         self.passwords_changed.emit()
