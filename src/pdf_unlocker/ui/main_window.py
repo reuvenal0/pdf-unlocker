@@ -506,15 +506,38 @@ class MainWindow(QMainWindow):
             f"{summary.already_unlocked} already unlocked, "
             f"{summary.failed} failed, {summary.cancelled} cancelled."
         )
-        QMessageBox.information(
-            self,
-            "Batch summary",
+        message = (
             f"Total files: {summary.total}\n"
             f"Unlocked: {summary.unlocked}\n"
             f"Already unlocked: {summary.already_unlocked}\n"
             f"Failed: {summary.failed}\n"
             f"Cancelled: {summary.cancelled}\n"
-            f"Elapsed time: {summary.elapsed_seconds:.1f} seconds",
+            f"Elapsed time: {summary.elapsed_seconds:.1f} seconds"
+        )
+        failures = [
+            result
+            for result in summary.results
+            if result.status
+            not in (
+                FileStatus.UNLOCKED,
+                FileStatus.ALREADY_UNLOCKED,
+                FileStatus.CANCELLED,
+            )
+        ]
+        if failures:
+            message += "\n\nFailure details:\n" + "\n".join(
+                f"{result.source.name}: {result.error or 'Processing failed.'}"
+                for result in failures[:10]
+            )
+            if len(failures) > 10:
+                message += (
+                    f"\n{len(failures) - 10} more failures; hover over failed "
+                    "status cells for their details."
+                )
+        QMessageBox.information(
+            self,
+            "Batch summary",
+            message,
         )
 
     def _open_output_directory(self) -> None:

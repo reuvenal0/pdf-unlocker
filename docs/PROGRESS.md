@@ -212,7 +212,10 @@ the active file, terminal per-file results, and progress without mutating
 widgets off the GUI thread. Processing controls prevent concurrent batches;
 controls are restored after completion so another batch can be started. The
 completion summary includes per-status counts and elapsed time, and the output
-directory can be opened through the operating system.
+directory can be opened through the operating system. The summary also lists
+up to ten failed filenames with controlled, per-file reasons; further failures
+remain available in their file-row tooltips. It does not display passwords,
+raw exception text, or full input paths.
 
 Cancellation uses a thread-safe token checked between files, during password
 authentication, and around temporary output generation, verification, and
@@ -231,16 +234,22 @@ All checks ran on Windows with Python 3.12.10, PySide6/Qt 6.12.1, and pikepdf
 
 | Check | Result |
 |---|---|
-| `pytest --cov=pdf_unlocker --cov-report=term-missing -q` | 125 passed; 90% overall coverage |
+| `pytest --cov=pdf_unlocker --cov-report=term-missing -q` | 127 passed; 90% overall coverage |
 | `ruff check src tests` | Passed |
 | `ruff format --check src tests` | Passed |
 | `mypy src` | Passed |
 
 Tests cover worker-thread execution and GUI responsiveness, queued UI updates,
 cancellation, password secrecy, real PDF unlocking and reruns, output opening,
-worker failure sanitization, and shutdown races. Core tests cover cancellation
-before authentication, between password attempts, and after writing but
-before publication. M4 has not been pushed, so GitHub Actions CI has not run.
+worker failure sanitization, and shutdown races. A GUI-to-engine regression
+test now verifies multiple PDFs with exact whitespace and Unicode passwords,
+Unicode input/output paths, and preserved output page counts. Failure-report
+tests cover wrong passwords and corrupt PDFs without exposing candidate
+passwords. Core tests cover cancellation before authentication, between
+password attempts, and after writing but before publication.
+
+PR #6 contains M4; its initial CI runs passed. Follow-up diagnostics and
+end-to-end coverage changes are being validated by CI on the next push.
 macOS and Linux M4 behavior remain unverified. Cancellation cannot interrupt a
 pikepdf operation already in progress, and a publication already underway may
 complete successfully before cancellation takes effect.

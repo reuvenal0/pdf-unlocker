@@ -227,6 +227,129 @@ def test_real_batch_runs_in_worker_and_can_be_restarted(
     assert Path(opened_urls[0].toLocalFile()) == output
 
 
+def test_gui_batch_unlocks_multiple_exact_passwords(
+    qtbot,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    fixtures = (
+        ("single-page.pdf", "manual-password-123", 1),
+        ("whitespace.pdf", " leading and trailing ", 2),
+        ("unicode-雪.pdf", "unicode-🔒-password", 3),
+    )
+    input_directory = tmp_path / "Input files -雪"
+    input_directory.mkdir()
+    sources: list[Path] = []
+    for filename, password_value, page_count in fixtures:
+        source = input_directory / filename
+        with pikepdf.Pdf.new() as pdf:
+            for _ in range(page_count):
+                pdf.add_blank_page()
+            pdf.save(
+                source,
+                encryption=pikepdf.Encryption(
+                    owner="synthetic-owner",
+                    user=password_value,
+                    R=6,
+                ),
+            )
+        with pikepdf.Pdf.open(source, password=password_value) as pdf:
+            assert pdf.is_encrypted
+            assert len(pdf.pages) == page_count
+        sources.append(source)
+
+    output = tmp_path / "Output folder - 雪"
+    output.mkdir()
+    window = MainWindow(_settings(tmp_path))
+    qtbot.addWidget(window)
+    window.add_paths(sources)
+    for _filename, password_value, _page_count in fixtures:
+        window.password_list.add_password()
+        fields = window.findChildren(QLineEdit, "passwordInput")
+        fields[-1].setText(password_value)
+    window.output_directory.setText(str(output))
+    summary_messages: list[str] = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        lambda _parent, _title, text: summary_messages.append(text),
+    )
+
+    window.unlock_button.click()
+    qtbot.waitUntil(lambda: window._thread is None, timeout=10000)
+    qtbot.waitUntil(lambda: not window.findChildren(QThread), timeout=5000)
+
+    assert summary_messages and "Unlocked: 3" in summary_messages[0]
+    for source, (_filename, _password_value, page_count) in zip(
+        sources,
+        fixtures,
+        strict=True,
+    ):
+        output_pdf = output / source.name
+        with pikepdf.Pdf.open(output_pdf) as pdf:
+            assert not pdf.is_encrypted
+            assert len(pdf.pages) == page_count
+        matching_row = next(
+            row
+            for row in range(window.file_table.rowCount())
+            if window.file_table.item(row, 0).data(Qt.ItemDataRole.UserRole)
+            == str(source)
+        )
+        status_item = window.file_table.item(matching_row, 2)
+        assert status_item is not None
+        assert status_item.data(Qt.ItemDataRole.UserRole) == FileStatus.UNLOCKED
+
+
+def test_batch_summary_shows_sanitized_per_file_failure_reasons(
+    qtbot,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    wrong_password = "synthetic-private-wrong-candidate"
+    encrypted_source = tmp_path / "wrong-password.pdf"
+    with pikepdf.Pdf.new() as pdf:
+        pdf.add_blank_page()
+        pdf.save(
+            encrypted_source,
+            encryption=pikepdf.Encryption(
+                owner="synthetic-owner",
+                user="actual-test-password",
+                R=6,
+            ),
+        )
+    invalid_source = tmp_path / "corrupt.pdf"
+    invalid_source.write_bytes(b"%PDF-1.7\nnot a valid PDF")
+    output = tmp_path / "output"
+    output.mkdir()
+
+    window = MainWindow(_settings(tmp_path))
+    qtbot.addWidget(window)
+    window.add_paths([encrypted_source, invalid_source])
+    window.password_list.add_password()
+    password = window.findChild(QLineEdit, "passwordInput")
+    assert password is not None
+    password.setText(wrong_password)
+    window.output_directory.setText(str(output))
+    summary_messages: list[str] = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        lambda _parent, _title, text: summary_messages.append(text),
+    )
+
+    window.unlock_button.click()
+    qtbot.waitUntil(lambda: window._thread is None, timeout=10000)
+    qtbot.waitUntil(lambda: not window.findChildren(QThread), timeout=5000)
+
+    assert summary_messages
+    message = summary_messages[0]
+    assert "wrong-password.pdf" in message
+    assert "None of the supplied passwords were accepted." in message
+    assert "corrupt.pdf" in message
+    assert "The PDF is invalid or could not be parsed." in message
+    assert wrong_password not in message
+
+
 def test_close_during_processing_waits_for_cancellation(
     qtbot,
     tmp_path: Path,
