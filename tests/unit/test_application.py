@@ -11,7 +11,7 @@ import pytest
 from PySide6.QtWidgets import QApplication
 
 import pdf_unlocker
-from pdf_unlocker.application import main
+from pdf_unlocker.application import _run_packaging_smoke_test, main
 
 
 def test_package_metadata_is_available() -> None:
@@ -33,6 +33,19 @@ def test_application_entry_point_creates_and_runs_window(
     monkeypatch.setattr("pdf_unlocker.ui.main_window.MainWindow", FakeWindow)
 
     assert main() == 23
+
+
+def test_packaging_smoke_test_argument_runs_smoke_test(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["pdf-unlocker", "--packaging-smoke-test"])
+    monkeypatch.setattr("pdf_unlocker.application._run_packaging_smoke_test", lambda: 0)
+
+    assert main() == 0
+
+
+def test_packaging_smoke_test_runs_qt_and_pdf_workflow(qapp: QApplication) -> None:
+    assert _run_packaging_smoke_test() == 0
 
 
 def test_module_entry_point_imports_without_launching_gui(tmp_path: Path) -> None:
