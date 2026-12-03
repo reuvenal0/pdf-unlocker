@@ -153,11 +153,23 @@ def test_unencrypted_input_is_skipped_without_output(
     assert list(output_directory.iterdir()) == []
 
 
+@pytest.mark.parametrize(
+    "contents",
+    [
+        b"",
+        b"not a PDF",
+        b"%PDF-1.7\n\x00\xff\x00",
+        b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\n",
+    ],
+    ids=("empty", "plain-text", "binary", "truncated-object"),
+)
 def test_corrupt_pdf_returns_safe_invalid_result(
     tmp_path: Path,
+    contents: bytes,
 ) -> None:
     source = tmp_path / "corrupt.pdf"
-    source.write_bytes(b"not a PDF")
+    source.write_bytes(contents)
+    original_hash = _sha256(source)
     output_directory = tmp_path / "output"
     output_directory.mkdir()
     password = "synthetic-password"
@@ -168,6 +180,7 @@ def test_corrupt_pdf_returns_safe_invalid_result(
     assert password not in repr(result)
     assert password not in (result.error or "")
     assert result.error == "The PDF is invalid or could not be parsed."
+    assert _sha256(source) == original_hash
     assert list(output_directory.iterdir()) == []
 
 
