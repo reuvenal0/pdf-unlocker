@@ -44,12 +44,13 @@ def test_linux_archive_contains_the_app_and_dependency_notices(
     notices.write_text("Third-party licenses", encoding="utf-8")
     license_file = tmp_path / "LICENSE"
     license_file.write_text("MIT License", encoding="utf-8")
+    manifest = tmp_path / "BUILD_MANIFEST.txt"
+    manifest.write_text("Build manifest", encoding="utf-8")
     archive_path = tmp_path / "staged.tar.gz"
 
     result = BUILD_FUNCTIONS["_create_linux_archive"](
         app_directory,
-        notices,
-        license_file,
+        (notices, license_file, manifest),
         tmp_path,
         archive_path,
     )
@@ -68,3 +69,19 @@ def test_linux_archive_contains_the_app_and_dependency_notices(
             archive.extractfile("PDF-Unlocker-Linux-x64/LICENSE").read()
             == b"MIT License"
         )
+    executable = BUILD_FUNCTIONS["_extract_executable"](
+        "linux", app_directory.name, result, tmp_path / "extracted"
+    )
+    assert executable.read_bytes() == b"standalone app"
+    assert (executable.parent / manifest.name).read_text() == "Build manifest"
+
+
+def test_build_manifest_includes_versions_and_native_paths(tmp_path: Path) -> None:
+    BUILD_SUPPORT["write_build_manifest"](
+        tmp_path, [("PySide6/Qt/plugins/platforms/qwindows.dll", "local.dll", "BINARY")]
+    )
+    manifest = (tmp_path / "BUILD_MANIFEST.txt").read_text(encoding="utf-8")
+    assert "pikepdf==" in manifest
+    assert "pyinstaller==" in manifest.lower()
+    assert "PySide6/Qt/plugins/platforms/qwindows.dll" in manifest
+    assert "local.dll" not in manifest

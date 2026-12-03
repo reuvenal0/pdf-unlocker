@@ -4,42 +4,41 @@ PDF Unlocker is an offline, cross-platform desktop application for removing
 PDF encryption using passwords supplied by the user. It is intended for
 documents users are authorized to access.
 
-Milestones M0–M5 are complete; M6 adds native PyInstaller packaging. The Qt
-desktop application supports selecting PDF files and folders, managing
-session-only passwords, and unlocking PDFs in a responsive background batch
-with progress, cancellation, and per-file results. Passwords are never saved
-in settings. The Windows x64 executable build is validated on Windows 11;
-macOS and Linux packaging is configured but unverified. No public release is
-available; third-party distribution review must be completed before artifacts
-can be distributed. The project code is licensed under MIT; third-party
-components retain their own licenses and obligations.
+Add files and folders, enter your known passwords, and follow the progress
+of each PDF. The app keeps passwords in memory for the current run and
+writes verified copies to a folder you choose.
 
-## Development setup
+## Packages
 
-Requires Python 3.12.
+Version `0.1.0` is in release-candidate preparation. Standalone packages
+bundle Python. The Windows x64 build has been tested on Windows 11 and the
+Linux x64 archive on Ubuntu 22.04 with X11. Native macOS validation is pending
+for Apple Silicon and Intel. See the [release status](docs/PROGRESS.md).
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -e ".[dev]"
-python -m pdf_unlocker
-```
+## Unlock PDFs
 
-On macOS or Linux, activate the environment with
-`source .venv/bin/activate`. The application opens its desktop window. See
-[Development](docs/DEVELOPMENT.md) for validation commands and
-[Progress](docs/PROGRESS.md) for milestone status.
+1. Add PDFs or folders with the file picker or by dragging them into the window.
+   Select **Include subdirectories** to scan nested folders.
+2. Enter the known passwords in the order they should be tried. For an
+   encrypted PDF that opens without a password, add an empty password entry.
+3. Choose an existing output folder and select **Unlock PDFs**. The folder
+   must support hard links, which the app uses to publish verified PDFs
+   without overwriting existing files.
+4. Check each row's **Output** column, then open the output folder from the
+   app. An occupied filename gets a numbered suffix such as `report (2).pdf`.
 
-## Packaging
+Rewriting a signed PDF may invalidate its digital signature.
 
-Build for the current operating system and architecture with
-`python packaging/build.py`. The build is smoke-tested before its artifact is
-written to `dist/`; it does not cross-compile. See
-[Release](docs/RELEASE.md) for platform support and distribution limitations.
+## Documentation
+
+- [Changelog](CHANGELOG.md) for user-facing release notes.
+- [Development](docs/DEVELOPMENT.md) for Python setup and tests.
+- [Release guide](docs/RELEASE.md) for building, verifying, and staging packages.
+- [Architecture](docs/ARCHITECTURE.md) and [Security](docs/SECURITY.md) for
+  how the app processes and protects files.
 
 ## License
 
 PDF Unlocker project code is available under the [MIT License](LICENSE).
-This license does not apply to third-party components; see
-[Release](docs/RELEASE.md) before redistributing packaged applications.
+See the [distribution review](docs/RELEASE.md#third-party-distribution-review)
+for the libraries bundled in the desktop packages.

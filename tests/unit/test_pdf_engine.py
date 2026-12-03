@@ -762,7 +762,8 @@ def test_temporary_cleanup_failure_is_reported_and_leaves_no_final_output(
         result = unlock_pdf(source, output_directory, ("candidate",))
 
     assert result.status is FileStatus.IO_ERROR
-    assert result.error == "Unable to clean up temporary output."
+    assert result.error == "Unable to create the output PDF."
+    assert result.warning == "Unable to remove the temporary output file."
     assert pdf.closed
     temporary_files = list(output_directory.iterdir())
     assert len(temporary_files) == 1

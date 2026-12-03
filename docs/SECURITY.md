@@ -12,12 +12,15 @@ its password tuple on exit. This is not memory zeroization: Python strings are
 immutable, and Python, Qt, the operating system, swap, or crash dumps may
 retain copies.
 
-The core leaves source PDFs unchanged, writes to a temporary file in the
-selected output directory, verifies the result, and publishes with an atomic
-no-clobber hard link. It has no weaker overwrite fallback. Temporary-file
-permissions are restrictive on POSIX; on Windows, ACLs are inherited from the
-output directory. Cancellation is cooperative and cannot interrupt a pikepdf
-operation already in progress.
+The core leaves source PDFs unchanged and writes to a temporary file in the
+selected output directory. It confirms the output is nonempty, opens without
+encryption, and matches the source page count before publishing with an
+atomic hard link that preserves existing files. Temporary-file permissions
+are restrictive on POSIX. Windows inherits ACLs from the output directory.
+Cleanup after publication only removes the temporary link.
+If cleanup fails, the app reports a warning and keeps the verified output.
+Cancellation is cooperative and cannot interrupt a pikepdf operation already
+in progress. Rewriting a digitally signed PDF may invalidate its signature.
 
 The application has no network or telemetry functionality. It is not a PDF
 malware sandbox and does not remove malicious content; users should only open

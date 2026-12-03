@@ -14,6 +14,7 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SPEC_FILE = PROJECT_ROOT / "packaging" / "pdf_unlocker.spec"
+BUILD_MANIFEST = "BUILD_MANIFEST.txt"
 
 
 def _target() -> tuple[str, str, str]:
@@ -46,16 +47,15 @@ def _publish(source: Path, destination: Path) -> None:
 
 def _create_macos_archive(
     app_bundle: Path,
-    notices: Path,
-    license_file: Path,
+    documentation: tuple[Path, ...],
     temporary_directory: Path,
     archive_path: Path,
 ) -> Path:
     staging = temporary_directory / app_bundle.stem
     staging.mkdir()
     shutil.copytree(app_bundle, staging / app_bundle.name, symlinks=True)
-    shutil.copy2(notices, staging / "THIRD_PARTY_NOTICES.txt")
-    shutil.copy2(license_file, staging / "LICENSE")
+    for document in documentation:
+        shutil.copy2(document, staging / document.name)
     staged_archive = temporary_directory / archive_path.name
     subprocess.run(
         [
@@ -74,28 +74,66 @@ def _create_macos_archive(
 
 def _create_linux_archive(
     app_directory: Path,
-    notices: Path,
-    license_file: Path,
+    documentation: tuple[Path, ...],
     temporary_directory: Path,
     archive_path: Path,
 ) -> Path:
     staged_archive = temporary_directory / archive_path.name
     with tarfile.open(staged_archive, "w:gz") as archive:
         archive.add(app_directory, arcname=app_directory.name)
-        archive.add(
-            notices,
-            arcname=f"{app_directory.name}/THIRD_PARTY_NOTICES.txt",
-        )
-        archive.add(license_file, arcname=f"{app_directory.name}/LICENSE")
+        for document in documentation:
+            archive.add(document, arcname=f"{app_directory.name}/{document.name}")
     return staged_archive
 
 
-def build(output_directory: Path) -> list[Path]:
+def _extract_executable(
+    platform_name: str, application_name: str, archive: Path, extract_directory: Path
+) -> Path:
+    if platform_name == "windows":
+        return archive
+    if platform_name == "macos":
+        subprocess.run(
+            ["ditto", "-x", "-k", str(archive), str(extract_directory)], check=True
+        )
+        return (
+            extract_directory
+            / application_name
+            / f"{application_name}.app"
+            / "Contents"
+            / "MacOS"
+            / application_name
+        )
+    with tarfile.open(archive, "r:gz") as tar:
+        tar.extractall(extract_directory, filter="data")
+    return extract_directory / application_name / application_name
+
+
+def _smoke_test(executable: Path, *, native: bool) -> None:
+    environment = os.environ.copy()
+    if native:
+        environment.pop("QT_QPA_PLATFORM", None)
+    else:
+        environment["QT_QPA_PLATFORM"] = "offscreen"
+    subprocess.run(
+        [str(executable), "--packaging-smoke-test"],
+        cwd=executable.parent,
+        env=environment,
+        check=True,
+        timeout=180,
+    )
+
+
+def build(output_directory: Path, *, native_smoke: bool = False) -> list[Path]:
     """Build, launch-smoke-test, then publish native artifacts without overwrite."""
     platform_name, architecture, application_name = _target()
     if platform_name == "windows":
         artifact_name = f"{application_name}.exe"
-        final_names = (artifact_name, "THIRD_PARTY_NOTICES.txt", "LICENSE")
+        final_names = (
+            artifact_name,
+            "THIRD_PARTY_NOTICES.txt",
+            "LICENSE",
+            BUILD_MANIFEST,
+        )
     elif platform_name == "macos":
         artifact_name = f"{application_name}.zip"
         final_names = (artifact_name,)
@@ -140,52 +178,35 @@ def build(output_directory: Path) -> list[Path]:
             check=True,
         )
 
-        notices = build_directory / "THIRD_PARTY_NOTICES.txt"
-        license_file = PROJECT_ROOT / "LICENSE"
-        if platform_name == "windows":
-            app_path = temporary_dist / f"{application_name}.exe"
-        elif platform_name == "macos":
-            app_path = temporary_dist / f"{application_name}.app"
-            app_path = app_path / "Contents" / "MacOS" / application_name
-        else:
-            app_path = temporary_dist / application_name / application_name
-
-        smoke_environment = environment.copy()
-        smoke_environment["QT_QPA_PLATFORM"] = "offscreen"
-        subprocess.run(
-            [str(app_path), "--packaging-smoke-test"],
-            cwd=temporary_directory,
-            env=smoke_environment,
-            check=True,
-            timeout=180,
+        documentation = (
+            build_directory / "THIRD_PARTY_NOTICES.txt",
+            PROJECT_ROOT / "LICENSE",
+            build_directory / BUILD_MANIFEST,
         )
-
         if platform_name == "windows":
-            staged_artifacts = [
-                temporary_dist / f"{application_name}.exe",
-                notices,
-                license_file,
-            ]
+            artifact = temporary_dist / artifact_name
+            staged_artifacts = [artifact, *documentation]
         elif platform_name == "macos":
-            staged_artifacts = [
-                _create_macos_archive(
-                    temporary_dist / f"{application_name}.app",
-                    notices,
-                    license_file,
-                    temporary_directory,
-                    temporary_directory / artifact_name,
-                )
-            ]
+            artifact = _create_macos_archive(
+                temporary_dist / f"{application_name}.app",
+                documentation,
+                temporary_directory,
+                temporary_directory / artifact_name,
+            )
+            staged_artifacts = [artifact]
         else:
-            staged_artifacts = [
-                _create_linux_archive(
-                    temporary_dist / application_name,
-                    notices,
-                    license_file,
-                    temporary_directory,
-                    temporary_directory / artifact_name,
-                )
-            ]
+            artifact = _create_linux_archive(
+                temporary_dist / application_name,
+                documentation,
+                temporary_directory,
+                temporary_directory / artifact_name,
+            )
+            staged_artifacts = [artifact]
+
+        executable = _extract_executable(
+            platform_name, application_name, artifact, temporary_directory / "extracted"
+        )
+        _smoke_test(executable, native=native_smoke)
 
         published: list[Path] = []
         try:
@@ -208,8 +229,15 @@ def main() -> int:
         default=PROJECT_ROOT / "dist",
         help="Directory for the build artifact (default: repository dist directory).",
     )
+    parser.add_argument(
+        "--native-smoke",
+        action="store_true",
+        help="Use the native Qt display backend for the packaged smoke test.",
+    )
     arguments = parser.parse_args()
-    artifacts = build(arguments.output_dir.resolve())
+    artifacts = build(
+        arguments.output_dir.resolve(), native_smoke=arguments.native_smoke
+    )
     for artifact in artifacts:
         print(artifact)
     return 0

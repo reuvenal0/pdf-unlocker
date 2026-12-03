@@ -4,12 +4,14 @@ import threading
 from pathlib import Path
 
 import pikepdf
+import pytest
 from PySide6.QtCore import QSettings, Qt, QThread, QTimer
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QLineEdit, QMessageBox
 
 from pdf_unlocker.config.settings import SettingsStore
 from pdf_unlocker.core.batch_processor import CancellationToken
+from pdf_unlocker.core.discovery import DiscoveryResult
 from pdf_unlocker.models import BatchSummary, FileStatus, ProcessingResult
 from pdf_unlocker.ui import worker as worker_module
 from pdf_unlocker.ui.main_window import MainWindow
@@ -33,6 +35,7 @@ def _ready_window(qtbot, tmp_path: Path) -> tuple[MainWindow, Path]:
     window = MainWindow(_settings(tmp_path))
     qtbot.addWidget(window)
     window.add_paths([source])
+    qtbot.waitUntil(lambda: not window.file_table.is_scanning, timeout=3000)
     window.password_list.add_password()
     password = window.findChild(QLineEdit, "passwordInput")
     assert password is not None
@@ -47,19 +50,17 @@ def _stall_batch(
     worker_thread_ids: list[int],
 ):
     def process(
-        inputs: tuple[Path, ...],
+        inputs: DiscoveryResult,
         _output: Path,
         _passwords: tuple[str, ...],
         *,
-        recursive: bool,
         cancellation_token: CancellationToken,
         batch_started_callback,
         file_started_callback,
         progress_callback,
     ) -> BatchSummary:
-        assert not recursive
         worker_thread_ids.append(threading.get_ident())
-        source = inputs[0]
+        source = inputs.files[0]
         batch_started_callback(1)
         file_started_callback(source)
         started.set()
@@ -99,14 +100,23 @@ def test_worker_keeps_gui_responsive_and_cancels_cooperatively(
     )
     window, _source = _ready_window(qtbot, tmp_path)
     gui_thread_id = threading.get_ident()
-    original_set_status = window.file_table.set_status
+    original_set_result = window.file_table.set_result
 
-    def record_status(path, status, error=None) -> None:
+    def record_result(result) -> None:
         status_thread_ids.append(threading.get_ident())
-        original_set_status(path, status, error)
+        original_set_result(result)
 
-    monkeypatch.setattr(window.file_table, "set_status", record_status)
-    window.unlock_button.click()
+    monkeypatch.setattr(window.file_table, "set_result", record_result)
+    original_height = window.minimumSizeHint().height()
+    for _ in range(15):
+        window.password_list.add_password()
+    window.show()
+    window.activateWindow()
+    window.layout().activate()
+    assert window.minimumSizeHint().height() <= original_height + 150
+    window.unlock_button.setFocus()
+    assert window.focusWidget() is window.unlock_button
+    qtbot.keyClick(window.unlock_button, Qt.Key.Key_Space)
     qtbot.waitUntil(started.is_set, timeout=3000)
 
     assert window._thread is not None
@@ -131,7 +141,9 @@ def test_worker_keeps_gui_responsive_and_cancels_cooperatively(
 
     token = window._cancellation_token
     assert token is not None
-    window.cancel_button.click()
+    window.cancel_button.setFocus()
+    assert window.focusWidget() is window.cancel_button
+    qtbot.keyClick(window.cancel_button, Qt.Key.Key_Space)
     assert token.is_cancelled
     assert window._thread.isRunning()
 
@@ -151,6 +163,34 @@ def test_worker_keeps_gui_responsive_and_cancels_cooperatively(
         thread_id == gui_thread_id for thread_id in status_thread_ids
     )
     assert summaries and "Cancelled: 1" in summaries[0]
+
+
+@pytest.mark.parametrize("change", ["missing", "directory", "modified"])
+def test_worker_reports_changed_file_on_original_row(
+    qtbot, tmp_path, monkeypatch, change
+) -> None:
+    monkeypatch.setattr(QMessageBox, "information", lambda *_args: None)
+    window, source = _ready_window(qtbot, tmp_path)
+    if change == "modified":
+        source.write_bytes(b"changed after selection")
+    else:
+        source.unlink()
+        if change == "directory":
+            source.mkdir()
+            (source / "unlisted.pdf").touch()
+
+    window.unlock_button.click()
+    qtbot.waitUntil(lambda: window._batch_summary is not None, timeout=3000)
+    qtbot.waitUntil(lambda: window._thread is None, timeout=3000)
+
+    assert window._batch_summary.total == 1
+    assert window._batch_summary.results[0].source == source
+    assert (
+        window.file_table.item(0, 2).data(Qt.ItemDataRole.UserRole)
+        == FileStatus.IO_ERROR
+    )
+    assert "changed" in window.file_table.item(0, 2).toolTip()
+    assert not list((tmp_path / "output").iterdir())
 
 
 def test_real_batch_runs_in_worker_and_can_be_restarted(
@@ -194,6 +234,7 @@ def test_real_batch_runs_in_worker_and_can_be_restarted(
         lambda url: opened_urls.append(url) or True,
     )
 
+    qtbot.waitUntil(window.unlock_button.isEnabled, timeout=3000)
     window.unlock_button.click()
     qtbot.waitUntil(lambda: window._thread is None, timeout=10000)
     qtbot.waitUntil(lambda: not window.findChildren(QThread), timeout=5000)
@@ -220,6 +261,7 @@ def test_real_batch_runs_in_worker_and_can_be_restarted(
     qtbot.waitUntil(lambda: window._thread is None, timeout=10000)
     qtbot.waitUntil(lambda: not window.findChildren(QThread), timeout=5000)
     assert (output / "locked (2).pdf").is_file()
+    assert window.file_table.item(0, 3).text() == "locked (2).pdf"
     assert len(summaries) == 2
 
     window.open_output_button.click()
@@ -263,6 +305,7 @@ def test_gui_batch_unlocks_multiple_exact_passwords(
     window = MainWindow(_settings(tmp_path))
     qtbot.addWidget(window)
     window.add_paths(sources)
+    qtbot.waitUntil(lambda: not window.file_table.is_scanning, timeout=3000)
     for _filename, password_value, _page_count in fixtures:
         window.password_list.add_password()
         fields = window.findChildren(QLineEdit, "passwordInput")
@@ -325,6 +368,7 @@ def test_batch_summary_shows_sanitized_per_file_failure_reasons(
     window = MainWindow(_settings(tmp_path))
     qtbot.addWidget(window)
     window.add_paths([encrypted_source, invalid_source])
+    qtbot.waitUntil(lambda: not window.file_table.is_scanning, timeout=3000)
     window.password_list.add_password()
     password = window.findChild(QLineEdit, "passwordInput")
     assert password is not None

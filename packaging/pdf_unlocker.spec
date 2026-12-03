@@ -23,9 +23,8 @@ build_directory = Path(
         str(project_root / "build" / "packaging"),
     )
 )
-build_inputs = runpy.run_path(str(packaging_directory / "build_support.py"))[
-    "prepare_build_inputs"
-](project_root, build_directory)
+build_support = runpy.run_path(str(packaging_directory / "build_support.py"))
+build_inputs = build_support["prepare_build_inputs"](project_root, build_directory)
 
 pdf_datas = collect_data_files("pikepdf")
 application_datas = collect_data_files(
@@ -82,6 +81,7 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+build_support["write_build_manifest"](build_directory, a.binaries)
 pyz = PYZ(a.pure)
 
 if sys.platform == "win32":

@@ -181,6 +181,7 @@ class MainWindow(QMainWindow):
         documents_layout.addLayout(file_controls)
 
         self.file_table = FileTableWidget(documents)
+        self.file_table.selection_changed.connect(self._update_validation)
         documents_layout.addWidget(self.file_table)
         layout.addWidget(documents, 3)
 
@@ -267,7 +268,6 @@ class MainWindow(QMainWindow):
             local_paths,
             recursive=self.recursive_checkbox.isChecked(),
         )
-        self._update_validation()
 
     def _choose_files(self) -> None:
         filenames, _selected_filter = QFileDialog.getOpenFileNames(
@@ -295,16 +295,13 @@ class MainWindow(QMainWindow):
 
     def _remove_selected(self) -> None:
         self.file_table.remove_selected()
-        self._update_validation()
 
     def _clear_files(self) -> None:
         self.file_table.clear_inputs()
-        self._update_validation()
 
     def _recursive_changed(self, recursive: bool) -> None:
         self.settings.set_recursive_scan(recursive)
         self.file_table.set_recursive(recursive)
-        self._update_validation()
 
     def _theme_changed(self, index: int) -> None:
         theme = self.theme_combo.itemData(index)
@@ -319,7 +316,9 @@ class MainWindow(QMainWindow):
         self.resize(980, 820)
 
     def _update_validation(self, *_args: object) -> None:
-        if self.file_table.valid_input_count == 0:
+        if self.file_table.is_scanning:
+            message = "Scanning selected files and folders…"
+        elif self.file_table.valid_input_count == 0:
             message = "Add at least one readable PDF file."
         elif self.password_list.count == 0:
             message = "Add at least one password entry."
@@ -348,6 +347,7 @@ class MainWindow(QMainWindow):
             return None
 
     def _start_batch(self) -> None:
+        self._update_validation()
         if self._is_processing or not self.unlock_button.isEnabled():
             return
         output = self._existing_output_directory()
@@ -361,10 +361,9 @@ class MainWindow(QMainWindow):
         token = CancellationToken()
         thread = QThread(self)
         worker = BatchWorker(
-            self.file_table.input_paths,
+            self.file_table.snapshot(),
             output,
             self.password_list.passwords(),
-            self.recursive_checkbox.isChecked(),
             token,
         )
         worker.moveToThread(thread)
@@ -447,7 +446,7 @@ class MainWindow(QMainWindow):
     @Slot(object)
     def _on_file_completed(self, result: object) -> None:
         if isinstance(result, ProcessingResult):
-            self.file_table.set_status(result.source, result.status, result.error)
+            self.file_table.set_result(result)
 
     @Slot(int, int)
     def _on_progress_updated(self, completed: int, total: int) -> None:
@@ -534,6 +533,12 @@ class MainWindow(QMainWindow):
                     f"\n{len(failures) - 10} more failures; hover over failed "
                     "status cells for their details."
                 )
+        warning_count = sum(result.warning is not None for result in summary.results)
+        if warning_count:
+            message += (
+                f"\n\nTemporary-file cleanup warnings: {warning_count}. "
+                "See the affected status cells for details."
+            )
         QMessageBox.information(
             self,
             "Batch summary",

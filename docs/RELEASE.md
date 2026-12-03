@@ -1,10 +1,26 @@
-# Release and Packaging
+# Release guide
 
-M6 adds native PyInstaller packaging and a packaged-app smoke test. Builds are
-local validation artifacts; there are no published releases or release
-automation. The project code is licensed under MIT. Do not distribute an
-artifact until the third-party obligations below have been reviewed and the
-required notices are complete.
+See [Release status](PROGRESS.md) for the latest test results and open work.
+
+## Release checklist
+
+- [ ] Confirm that the candidate version matches in `pyproject.toml`,
+  `src/pdf_unlocker/__init__.py`, and the [changelog](../CHANGELOG.md).
+  The current candidate is `0.1.0` and its release tag is `v0.1.0`.
+- [ ] Run **Stage release** in GitHub Actions on the reviewed candidate ref.
+  Confirm the tests, package builds, and packaged smoke tests pass for all
+  four targets. Download the workflow artifact and verify its checksums.
+- [ ] Complete the [third-party distribution review](#third-party-distribution-review)
+  for each artifact. Record owner approval for the license, signing,
+  notarization, and distribution arrangements in [Decisions](DECISIONS.md).
+- [ ] Test the exact files intended for distribution on clean Windows and
+  macOS desktops and the Ubuntu 22.04 X11 baseline. Extract the package,
+  launch the app, and unlock a synthetic PDF. Record the OS version,
+  architecture, SHA-256, whether system Python is installed, and the outcome.
+- [ ] Generate checksums for the final distributable files. Signing,
+  notarization, or repackaging changes the bytes covered by the candidate
+  checksums. Use the changelog for user-facing notes and include the final
+  packages and their companion notices in the approved release.
 
 ## Build outputs
 
@@ -13,17 +29,39 @@ architecture. PyInstaller does not cross-compile these artifacts.
 
 | Target | Artifact | Build status |
 |---|---|---|
-| Windows 11 x64 | `PDF-Unlocker-Windows-x64.exe`, `LICENSE`, and `THIRD_PARTY_NOTICES.txt` | Built and packaged smoke-tested locally |
-| macOS arm64 | `PDF-Unlocker-macOS-arm64.zip` containing the `.app` bundle, `LICENSE`, and `THIRD_PARTY_NOTICES.txt` | Configuration present; not built or tested |
-| macOS x64 | `PDF-Unlocker-macOS-x64.zip` containing the `.app` bundle, `LICENSE`, and `THIRD_PARTY_NOTICES.txt` | Configuration present; not built or tested |
-| Linux x64 | `PDF-Unlocker-Linux-x64.tar.gz` containing the app, `LICENSE`, and `THIRD_PARTY_NOTICES.txt` | Configuration present; not built or tested |
+| Windows 11 x64 | `PDF-Unlocker-Windows-x64.exe` | Built and smoke-tested locally |
+| macOS arm64 | `PDF-Unlocker-macOS-arm64.zip` containing the `.app` bundle | Native runner validation pending |
+| macOS x64 | `PDF-Unlocker-macOS-x64.zip` containing the `.app` bundle | Native runner validation pending |
+| Linux x64 | `PDF-Unlocker-Linux-x64.tar.gz` containing the app | Built on Ubuntu 22.04 and smoke-tested from the extracted archive under X11 without system Python |
 
 The build helper generates the Windows `.ico` and macOS `.icns` from the
 application SVG, includes QSS/SVG resources and Qt/pikepdf dependencies, then
-launches the built artifact with `--packaging-smoke-test`. That smoke mode
-initializes the Qt window/resources and unlocks a temporary encrypted PDF.
-The helper refuses to overwrite an existing artifact. A smoke-test pass does
-not replace testing on a clean target machine.
+launches the executable with `--packaging-smoke-test`. For macOS and Linux,
+the executable comes from a fresh extraction of the final archive. The smoke
+test initializes Qt and unlocks a temporary encrypted PDF. Use
+`--native-smoke` to exercise the native display backend, or run the same
+command through `xvfb-run -a` to exercise Linux X11. The helper refuses to
+overwrite an existing artifact.
+
+Each target includes `LICENSE`, `THIRD_PARTY_NOTICES.txt`, and
+`BUILD_MANIFEST.txt` beside the Windows executable or inside the archive.
+The manifest records installed versions, build host and Python details, and
+the paths of native binaries collected by PyInstaller.
+
+## Staging output
+
+In GitHub Actions, run **Stage release** on the candidate ref, or push an
+authorized version tag matching `pyproject.toml`. Source validation must
+pass on Ubuntu 22.04, Windows, Intel macOS, and Apple Silicon macOS before
+packaging starts. Each runner builds and smoke-tests its own candidate. The
+staging job combines all four targets in the
+`PDF-Unlocker-release-candidate` workflow artifact with `SHA256SUMS` and
+`RELEASE_NOTES.md`.
+
+Extract the downloaded workflow artifact and run
+`sha256sum --check SHA256SUMS` from its root. Keep the Windows executable,
+license, notices, and build manifest together as one download. The macOS
+and Linux archives already contain their companion files.
 
 ## Platform compatibility and signing
 
@@ -41,7 +79,7 @@ not replace testing on a clean target machine.
   covering EGL/GL, X11/X11-xcb, xcb and its render/shape/randr/xfixes/xkb/sync/
   shm/ICCCM/keysyms/image/cursor/util components, xkbcommon and xkbcommon-x11,
   fontconfig, freetype, glib, SM, and ICE. On Ubuntu these commonly map to
-  `libegl1`, `libgl1`, `libx11-6`, `libx11-xcb1`, `libxcb1`,
+  `libdbus-1-3`, `libegl1`, `libgl1`, `libx11-6`, `libx11-xcb1`, `libxcb1`,
   `libxcb-render0`, `libxcb-render-util0`, `libxcb-shape0`, `libxcb-randr0`,
   `libxcb-xfixes0`, `libxcb-xkb1`, `libxcb-sync1`, `libxcb-shm0`,
   `libxcb-icccm4`, `libxcb-keysyms1`, `libxcb-image0`, `libxcb-cursor0`,
@@ -52,10 +90,12 @@ not replace testing on a clean target machine.
   packaged libraries on the baseline. Wayland behavior and AppImage packaging
   are not verified; no AppImage is produced.
 
-macOS deployment-version compatibility, all Linux system-library versions,
-and operation without Python on separate clean machines remain unverified.
+The Linux candidate passed under Xvfb in an Ubuntu 22.04 container without
+system Python. Windows passed with Python removed from `PATH` on the build
+host. Clean Windows and macOS desktop runs and macOS deployment-version
+compatibility remain unverified.
 
-## License and third-party distribution investigation
+## Third-party distribution review
 
 The top-level `LICENSE` applies the MIT License to PDF Unlocker project code;
 it does not replace or extend licenses for bundled third-party components.
@@ -94,10 +134,31 @@ distribution review:
   terms; PyInstaller's license/acknowledgement itself is not required in the
   application bundle. See the [PyInstaller license](https://pyinstaller.org/en/stable/license.html).
 
-This is a technical inventory, not legal advice or a compliance determination.
-Before a public distribution, the project owner must review the exact native
-libraries and licenses in each artifact, include all required texts/notices
-and any source/relinking information, and approve code-signing and release
-arrangements. The MIT project license alone does not clear these third-party
-obligations. M7 release automation, checksums, and publishing are out of scope
-for M6.
+For each candidate, compare the paths in `BUILD_MANIFEST.txt` with the
+runtime distribution entries and license texts in `THIRD_PARTY_NOTICES.txt`.
+Match Qt libraries and platform plugins to their Qt SBOM and component
+notices. Review any native libraries shipped outside the Python wheel license
+inventory, including the bundled CPython runtime and platform runtime
+libraries. Record the resulting notice, source availability, and relinking
+requirements alongside the artifact checksum.
+
+The Windows candidate built from a fresh environment contains these groups.
+
+| Native files in the Windows manifest | Notice or remaining review |
+|---|---|
+| `python312.dll`, `python3.dll`, and CPython extensions | Bundled CPython 3.12.10 license text |
+| `pikepdf/_core`, `pikepdf.libs/qpdf30-*.dll`, and the pikepdf runtime DLL | pikepdf 10.18.3 wheel notices, including qpdf, its statically linked libraries, and the Microsoft runtime entry |
+| `PIL/` and `lxml/` extensions | Pillow 13.0.0 and lxml 6.2.1 wheel notices |
+| Qt Core, Gui, Network, SVG and Widgets DLLs, PySide6 and Shiboken bindings, and plugins including `qwindows.dll` | PySide6 Essentials and Shiboken 6.12.1 notice entries. Match the collected plugins to their Qt component notices and review Qt replacement and relinking. |
+| Additional Visual C++ and Universal CRT files, standalone OpenSSL libraries, and `opengl32sw.dll` | Verify origins and redistribution texts for the exact binaries before public distribution. |
+
+The tested Linux archive includes `libpython3.12.so.1.0`, a bundled
+`libqpdf`, and Qt libraries and plugins including `libQt6Core.so.6` and
+`libqxcb.so`. Its notices include CPython 3.12.16, pikepdf 10.18.3, PySide6
+Essentials 6.12.1, and Shiboken 6.12.1. The Qt component notices and
+redistribution review still apply to these binaries and their dependencies.
+
+Owner decisions for public distribution remain pending. Record the chosen Qt
+licensing and library replacement arrangement, the Windows and macOS signing
+and notarization arrangements, and authorization to publish in
+[Decisions](DECISIONS.md) after approval.
