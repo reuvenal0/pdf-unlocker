@@ -204,7 +204,7 @@ remain unverified.
 
 ## M4 — GUI Integration and Responsive Processing
 
-**Status:** Complete locally.
+**Status:** Complete; PR #6 is merged into `main`.
 
 Connected the Unlock action to sequential batch processing through a `QObject`
 worker on a dedicated `QThread`. Queued signals report discovered batch size,
@@ -253,3 +253,53 @@ push and pull-request validation runs passed.
 macOS and Linux M4 behavior remain unverified. Cancellation cannot interrupt a
 pikepdf operation already in progress, and a publication already underway may
 complete successfully before cancellation takes effect.
+
+## M5 — Quality, Security, and Integration Testing
+
+**Status:** Complete locally; not pushed.
+
+Reviewed password handling, temporary-file cleanup, no-clobber output
+publication, PDF error classification, path handling, batch/thread lifecycle,
+settings persistence, accessibility labels, malformed PDFs, and dependency
+metadata. Confirmed and fixed a password-clearing edge case: when a user had
+revealed a password, `QLineEdit.clear()` left it recoverable through undo.
+Removed rows are now masked and set to empty text (which resets undo history)
+before deferred deletion. A regression test covers the revealed-password
+clear-and-undo sequence.
+
+Expanded malformed-PDF integration coverage to empty, plain-text, binary, and
+truncated-object inputs; each returns a controlled invalid-PDF result without
+changing the source or leaving output artifacts. Existing tests also verify
+password secrecy in settings and errors, source hashes, output collision
+protection, temporary cleanup, batch isolation, and Qt thread shutdown. A
+source scan found no network or telemetry APIs.
+
+Dependency metadata was checked against the Python 3.12 project constraint.
+Installed PySide6 6.12.1 supports Python 3.10–3.15 and reports
+`LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only`; pikepdf 10.18.3 supports
+Python 3.11+ and reports `MPL-2.0`. PyInstaller 6.22.3 is development-only
+and reports GPLv2-or-later with a packaging exception. `pip check` found no
+broken requirements. This repository has no top-level project `LICENSE` or
+`NOTICE`; distribution licensing and required third-party notices must be
+resolved before release.
+
+### M5 local validation
+
+All checks ran on Windows with Python 3.12.10, PySide6/Qt 6.12.1, and pikepdf
+10.18.3.
+
+| Check | Result |
+|---|---|
+| `pytest --cov=pdf_unlocker --cov-report=term-missing -q` | 130 passed; 90% overall coverage |
+| `coverage report --include=src/pdf_unlocker/core/*` | 93% core coverage |
+| `ruff check .` | Passed |
+| `ruff format --check .` | Passed |
+| `mypy src` | Passed |
+| `python -m pip check` | No broken requirements |
+
+M5 was not pushed, so no M5 CI run has been triggered. Validation is local to
+Windows; Ubuntu CI passed on the merged M4 implementation, while macOS remains
+unverified. Python and Qt strings cannot be reliably zeroized from memory,
+pikepdf work cannot be interrupted mid-operation, and PDF parsing is not
+sandboxed or bounded by file-size or time limits. Windows temporary-file ACLs
+inherit from the selected output directory.
