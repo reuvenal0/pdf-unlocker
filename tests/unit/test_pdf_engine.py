@@ -13,6 +13,7 @@ import pikepdf
 import pytest
 
 from pdf_unlocker.core import pdf_engine
+from pdf_unlocker.core.cancellation import CancellationToken
 from pdf_unlocker.core.pdf_engine import unlock_pdf
 from pdf_unlocker.models import FileStatus, ProcessingResult
 
@@ -27,19 +28,23 @@ def test_unlock_pdf_has_declared_engine_interface() -> None:
         "output_directory",
         "passwords",
         "destination",
+        "cancellation_token",
     )
     assert tuple(hints[name] for name in parameters) == (
         Path,
         Path,
         tuple[str, ...],
         Path | None,
+        CancellationToken | None,
     )
     assert all(
         parameters[name].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
         for name in ("source", "output_directory", "passwords")
     )
     assert parameters["destination"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert parameters["cancellation_token"].kind is inspect.Parameter.KEYWORD_ONLY
     assert parameters["destination"].default is None
+    assert parameters["cancellation_token"].default is None
     assert all(
         parameters[name].default is inspect.Parameter.empty
         for name in ("source", "output_directory", "passwords")
@@ -280,6 +285,123 @@ def test_wrong_passwords_are_deduplicated_and_never_reported(
     assert candidate not in repr(outcome.result)
     assert candidate not in (outcome.result.error or "")
     assert "raw provider error" not in (outcome.result.error or "")
+
+
+def test_authentication_cancellation_stops_before_later_passwords(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    token = CancellationToken()
+    later_password_attempted = False
+
+    def fake_open(_source: Path, password: str) -> FakePdf:
+        nonlocal later_password_attempted
+        if password == "":
+            raise pikepdf.PasswordError("authentication failed")
+        if password == "first":
+            token.cancel()
+            raise pikepdf.PasswordError("authentication failed")
+        later_password_attempted = True
+        pytest.fail("A later password was attempted after cancellation")
+
+    monkeypatch.setattr(pdf_engine, "_open_pdf", fake_open)
+
+    outcome = pdf_engine._authenticate_source(
+        tmp_path / "source.pdf",
+        ("first", "private-later-password"),
+        token,
+    )
+
+    assert outcome.result is not None
+    assert outcome.result.status is FileStatus.CANCELLED
+    assert outcome.attempts == 1
+    assert not later_password_attempted
+    assert "private-later-password" not in repr(outcome.result)
+
+
+def test_cancelled_engine_does_not_authenticate_or_touch_output(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = tmp_path / "source.pdf"
+    source.write_bytes(b"source")
+    output = tmp_path / "output"
+    output.mkdir()
+    token = CancellationToken()
+    token.cancel()
+    monkeypatch.setattr(
+        pdf_engine,
+        "_authenticate_source",
+        lambda *_args, **_kwargs: pytest.fail("Authentication ran after cancellation"),
+    )
+
+    result = unlock_pdf(source, output, ("secret",), cancellation_token=token)
+
+    assert result.status is FileStatus.CANCELLED
+    assert result.attempts == 0
+    assert list(output.iterdir()) == []
+
+
+def test_cancellation_after_pdf_write_cleans_temporary_output(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = tmp_path / "source.pdf"
+    source.write_bytes(b"encrypted source")
+    output = tmp_path / "output"
+    output.mkdir()
+    token = CancellationToken()
+    pdf = FakePdf(is_encrypted=True)
+
+    class CancellingPdf(FakePdf):
+        def save(self, filename: Path, *, encryption: bool) -> None:
+            super().save(filename, encryption=encryption)
+            token.cancel()
+
+    cancelling_pdf = CancellingPdf(is_encrypted=True)
+    calls = 0
+
+    def fake_open(_source: Path, _password: str) -> FakePdf:
+        nonlocal calls
+        calls += 1
+        return pdf if calls == 1 else cancelling_pdf
+
+    monkeypatch.setattr(pdf_engine, "_open_pdf", fake_open)
+    monkeypatch.setattr(
+        pdf_engine,
+        "_verify_output",
+        lambda *_args: pytest.fail("Verification ran after cancellation"),
+    )
+    monkeypatch.setattr(
+        pdf_engine.output_service,
+        "publish_output",
+        lambda *_args: pytest.fail("Output was published after cancellation"),
+    )
+    cleanup = pdf_engine.output_service.cleanup_temporary_output
+    cleaned: list[Path] = []
+
+    def tracked_cleanup(path: Path) -> None:
+        cleaned.append(path)
+        cleanup(path)
+
+    monkeypatch.setattr(
+        pdf_engine.output_service,
+        "cleanup_temporary_output",
+        tracked_cleanup,
+    )
+
+    result = unlock_pdf(
+        source,
+        output,
+        ("candidate",),
+        cancellation_token=token,
+    )
+
+    assert result.status is FileStatus.CANCELLED
+    assert result.attempts == 1
+    assert len(cleaned) == 1
+    assert not cleaned[0].exists()
+    assert list(output.iterdir()) == []
 
 
 def test_non_password_candidate_error_stops_later_passwords(

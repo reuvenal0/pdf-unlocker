@@ -50,10 +50,13 @@ class BatchSummary:
     """Immutable aggregate of terminal results from one batch."""
 
     results: tuple[ProcessingResult, ...]
+    elapsed_seconds: float = 0.0
 
     def __post_init__(self) -> None:
         results = tuple(self.results)
         object.__setattr__(self, "results", results)
+        if self.elapsed_seconds < 0:
+            raise ValueError("Elapsed processing time cannot be negative.")
         if any(
             result.status in (FileStatus.PENDING, FileStatus.PROCESSING)
             for result in results
