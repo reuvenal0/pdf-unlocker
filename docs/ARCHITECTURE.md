@@ -1,12 +1,32 @@
 # Architecture
 
-The project uses a `src` layout so imports resolve from the installed package,
-not accidentally from the repository root.
+PDF Unlocker processes authorized PDFs locally using passwords supplied for
+the current batch. Project scope covers batch decryption and verified output
+publication. The source package uses a `src` layout and targets Python 3.12.
+
+## Input selection and batch processing
 
 PDF processing and file discovery belong under `pdf_unlocker.core` and remain
 independent of Qt. The Qt Widgets presentation layer belongs under
 `pdf_unlocker.ui`; it reuses the core discovery service to populate its input
 table. `pdf_unlocker.application` creates the Qt application and main window.
+Selection discovery runs in the Qt thread pool. Only the latest requested
+scan updates the table. Batch processing receives the displayed file snapshot
+and its discovery errors, and rechecks each file's type, identity, size, and
+modification time before processing.
+
+Discovery deduplicates physical files where filesystem identities are
+available. Recursive scans skip directory symbolic links and Windows
+junctions. The engine tries distinct candidate passwords in supplied order
+and preserves the exact text of each password.
+
+The batch processor checks names case-insensitively and allocates the first
+available numbered suffix for an occupied name. The table displays the
+published filename. If another process occupies the allocated destination
+before publication, the app reports `OUTPUT_EXISTS` and preserves that file.
+See [Security](SECURITY.md) for output verification and cleanup.
+
+## Desktop state and packaging
 
 Non-secret preferences are stored through `QSettings` in
 `pdf_unlocker.config.settings`. The settings interface exposes only the theme,

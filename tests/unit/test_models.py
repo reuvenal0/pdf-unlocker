@@ -137,6 +137,7 @@ def test_processing_result_exposes_no_password_field(tmp_path: Path) -> None:
         "status",
         "attempts",
         "error",
+        "warning",
     ]
     assert "password" not in {field.name.lower() for field in fields(result)}
 

@@ -1,40 +1,23 @@
-# Decisions
+# Project decisions
 
-## M0
+## Runtime and desktop
 
-- Use a `src` layout with setuptools package discovery and editable installs.
-- Require Python 3.12 only (`>=3.12,<3.13`) and keep runtime dependencies
-  separate from development tools.
-- Use Ruff for linting and formatting, mypy for static checks, and pytest for
-  infrastructure tests.
-- Keep the placeholder startup independent of Qt and pikepdf until their
-  functionality is introduced.
-- Retain `unlock_pdfs.py` unchanged as a behavioral reference; exclude it from
-  Ruff linting rather than changing legacy source during M0.
-- Limit initial CI to Ubuntu and defer executable packaging and cross-platform
-  release workflows.
+- Use Python 3.12, PySide6 for Qt Widgets, and pikepdf for PDF processing.
+  Keep discovery, batch processing, and output publication independent of Qt.
+- Store only theme, recursive scanning preference, and window geometry.
+  Keep passwords, input selections, and output paths in the current session.
+- Publish verified output with a hard link. Allocate numbered suffixes for
+  occupied names and show the published filename in the table.
 
-## M3
+## Packaging and distribution
 
-- Keep all Qt-dependent presentation code in `pdf_unlocker.ui`; the file table
-  calls the existing Qt-independent discovery service rather than duplicating
-  filesystem traversal.
-- Restrict `QSettings` to theme, recursive scanning, and window geometry.
-  Passwords, input selections, and output paths remain session-only.
-- Use Qt palettes for light and dark modes and defer to the platform palette
-  and `QStyleHints.colorSchemeChanged` in system mode.
-- Keep the Unlock button's M3 behavior limited to validation and an explicit
-  notice; batch execution and worker lifecycle belong to M4.
-
-## M6
-
-- Build PyInstaller artifacts on their native operating system and
-  architecture; no cross-compilation is assumed.
-- Use a Windows one-file GUI executable and macOS/Linux application
-  distributions with their native bundled libraries. Keep Qt and pikepdf
-  resources inside the artifact and emit dependency notices alongside it.
-- Generate `.ico` and `.icns` files from the existing SVG during the build so
-  the source icon remains the single artwork source.
-- License PDF Unlocker project code under MIT. Third-party dependency terms
-  remain separate; packaging builds are validation artifacts, not authorization
-  to redistribute the application until those terms are reviewed.
+- Build native PyInstaller packages for Windows x64, macOS arm64 and x64,
+  and Ubuntu 22.04 x64. Use a Windows one-file executable and macOS/Linux
+  application archives.
+- Generate platform icons from the application SVG. Include the MIT
+  project license, third-party notices, and build manifest in the package.
+- Stage candidate packages, checksums, and validation notes in GitHub Actions
+  for review. Candidate builds use no distribution signing identity.
+- Record owner approval here for public distribution, the Qt licensing and
+  library replacement arrangement, and the signing and notarization choices.
+  All three decisions are pending.

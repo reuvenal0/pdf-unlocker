@@ -6,6 +6,7 @@ from PySide6.QtCore import QObject, Signal, Slot
 
 from pdf_unlocker.core.batch_processor import process_batch
 from pdf_unlocker.core.cancellation import CancellationToken
+from pdf_unlocker.core.discovery import DiscoveryResult
 from pdf_unlocker.models import ProcessingResult
 
 
@@ -22,17 +23,15 @@ class BatchWorker(QObject):
 
     def __init__(
         self,
-        inputs: tuple[Path, ...],
+        inputs: DiscoveryResult,
         output_directory: Path,
         passwords: tuple[str, ...],
-        recursive: bool,
         cancellation_token: CancellationToken,
     ) -> None:
         super().__init__()
         self._inputs = inputs
         self._output_directory = output_directory
         self._passwords = passwords
-        self._recursive = recursive
         self._cancellation_token = cancellation_token
 
     @Slot()
@@ -42,7 +41,6 @@ class BatchWorker(QObject):
                 self._inputs,
                 self._output_directory,
                 self._passwords,
-                recursive=self._recursive,
                 cancellation_token=self._cancellation_token,
                 batch_started_callback=self.batch_started.emit,
                 file_started_callback=self.file_started.emit,

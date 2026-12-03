@@ -1,0 +1,93 @@
+name: Stage release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    uses: ./.github/workflows/ci.yml
+
+  package:
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            target: Windows-x64
+          - runner: macos-15
+            target: macOS-arm64
+          - runner: macos-15-intel
+            target: macOS-x64
+          - runner: ubuntu-22.04
+            target: Linux-x64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install Linux build and X11 smoke-test dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes binutils xvfb xauth libdbus-1-3 libegl1 libgl1 libx11-6 libx11-xcb1 \
+            libxcb1 libxcb-render0 libxcb-render-util0 libxcb-shape0 libxcb-randr0 \
+            libxcb-xfixes0 libxcb-xkb1 libxcb-sync1 libxcb-shm0 libxcb-icccm4 \
+            libxcb-keysyms1 libxcb-image0 libxcb-cursor0 libxcb-util1 libxkbcommon0 \
+            libxkbcommon-x11-0 libfontconfig1 libfreetype6 libglib2.0-0 libsm6 libice6
+      - name: Install project build tools
+        run: python -m pip install -e ".[dev]"
+      - name: Build and smoke-test with native Qt on Windows or macOS
+        if: runner.os != 'Linux'
+        run: python packaging/build.py --output-dir release-output --native-smoke
+      - name: Build and smoke-test with X11 on Ubuntu 22.04
+        if: runner.os == 'Linux'
+        run: xvfb-run -a python packaging/build.py --output-dir release-output --native-smoke
+      - name: Upload candidate package
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.target }}
+          path: release-output/
+          if-no-files-found: error
+          compression-level: 0
+
+  stage:
+    needs: package
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          path: staged
+      - name: Verify packages and write checksums and candidate notes
+        working-directory: staged
+        shell: bash
+        run: |
+          test -f package-Windows-x64/PDF-Unlocker-Windows-x64.exe
+          test -f package-macOS-arm64/PDF-Unlocker-macOS-arm64.zip
+          test -f package-macOS-x64/PDF-Unlocker-macOS-x64.zip
+          test -f package-Linux-x64/PDF-Unlocker-Linux-x64.tar.gz
+          find package-* -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          {
+            printf '# PDF Unlocker candidate %s\n\n' "$GITHUB_REF_NAME"
+            printf 'Source commit: `%s`\n\n' "$GITHUB_SHA"
+            printf 'Windows x64, macOS arm64, macOS Intel, and Ubuntu 22.04 x64 packages passed the packaged PDF smoke test.\n\n'
+            printf 'Artifacts require distribution approval and clean-machine testing. Packages were built without a distribution signing identity.\n'
+          } > RELEASE_NOTES.md
+      - name: Stage all packages for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: PDF-Unlocker-release-candidate
+          path: staged/
+          if-no-files-found: error
+          compression-level: 0

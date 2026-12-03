@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import importlib.metadata
+import platform
 import struct
+import sys
+import sysconfig
 import tomllib
 from pathlib import Path
 
@@ -122,6 +125,23 @@ def _dependency_notices(project_root: Path) -> str:
         "",
     ]
 
+    python_licenses = (
+        Path(sys.base_prefix) / "LICENSE.txt",
+        Path(sys.base_prefix) / "LICENSE",
+        Path(sysconfig.get_path("stdlib")) / "LICENSE.txt",
+    )
+    python_license = next((path for path in python_licenses if path.is_file()), None)
+    sections.extend((f"## CPython {platform.python_version()}", ""))
+    if python_license is None:
+        sections.append(
+            "Review the license of the CPython runtime used for this build."
+        )
+    else:
+        sections.append(
+            python_license.read_text(encoding="utf-8", errors="replace").strip()
+        )
+    sections.append("")
+
     for distribution in distributions:
         name = distribution.metadata["Name"]
         license_expression = (
@@ -203,3 +223,29 @@ def prepare_build_inputs(project_root: Path, build_directory: Path) -> dict[str,
         newline="\n",
     )
     return {**icons, "notices": notices}
+
+
+def write_build_manifest(
+    build_directory: Path, binaries: list[tuple[str, str, str]]
+) -> None:
+    versions = sorted(
+        {
+            f"{distribution.metadata['Name']}=={distribution.version}"
+            for distribution in importlib.metadata.distributions()
+        }
+    )
+    native_files = sorted({name.replace("\\", "/") for name, _, _ in binaries})
+    lines = [
+        f"Python {platform.python_version()}",
+        f"Build host {platform.platform()} ({platform.machine()})",
+        "",
+        "Installed Python distributions",
+        *versions,
+        "",
+        "Native files collected by PyInstaller",
+        *native_files,
+        "",
+    ]
+    (build_directory / "BUILD_MANIFEST.txt").write_text(
+        "\n".join(lines), encoding="utf-8", newline="\n"
+    )

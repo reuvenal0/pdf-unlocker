@@ -7,7 +7,7 @@ from pathlib import Path
 from time import perf_counter
 
 from pdf_unlocker.core.cancellation import CancellationToken
-from pdf_unlocker.core.discovery import discover_pdfs
+from pdf_unlocker.core.discovery import DiscoveryResult, discover_pdfs
 from pdf_unlocker.core.pdf_engine import unlock_pdf
 from pdf_unlocker.models import BatchSummary, FileStatus, ProcessingResult
 
@@ -59,7 +59,7 @@ def _candidate_destination(
 
 
 def process_batch(
-    inputs: Iterable[Path],
+    inputs: Iterable[Path] | DiscoveryResult,
     output_directory: Path,
     passwords: tuple[str, ...],
     *,
@@ -71,12 +71,16 @@ def process_batch(
 ) -> BatchSummary:
     """Discover and process PDF files sequentially, isolating terminal results."""
     started_at = perf_counter()
-    discovery = discover_pdfs(inputs, recursive=recursive)
+    discovery = (
+        inputs
+        if isinstance(inputs, DiscoveryResult)
+        else discover_pdfs(inputs, recursive=recursive)
+    )
     token = (
         cancellation_token if cancellation_token is not None else CancellationToken()
     )
     results: list[ProcessingResult] = []
-    total = len(discovery.errors) + len(discovery.files)
+    total = len(discovery.errors) + len(discovery.entries)
     reserved_names: set[str] = set()
     if batch_started_callback is not None:
         batch_started_callback(total)
@@ -91,9 +95,20 @@ def process_batch(
 
     destination_scan_complete = False
     destination_scan_failed = False
-    for source in discovery.files:
+    for entry in discovery.entries:
+        source = entry.path
         if token.is_cancelled:
             record(_cancelled_result(source))
+            continue
+        if not entry.is_unchanged():
+            record(
+                ProcessingResult(
+                    source=source,
+                    destination=None,
+                    status=FileStatus.IO_ERROR,
+                    error="The selected PDF changed or is no longer available.",
+                )
+            )
             continue
         if not destination_scan_complete:
             destination_scan_complete = True

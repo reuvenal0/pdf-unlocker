@@ -33,8 +33,8 @@ passwords.
 
 Before implementing a task:
 
-1. Read docs/IMPLEMENTATION_PLAN.md.
-2. Read docs/PROGRESS.md.
+1. Read docs/ARCHITECTURE.md and docs/SECURITY.md.
+2. Read docs/PROGRESS.md and consult docs/RELEASE.md for packaging work.
 3. Inspect relevant source files.
 4. Identify requirements and edge cases.
 

@@ -1,11 +1,12 @@
 """Session-only password entry and management widget."""
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -59,9 +60,17 @@ class PasswordListWidget(QWidget):
         self._rows: list[_PasswordRow] = []
 
         layout = QVBoxLayout(self)
-        self._rows_layout = QVBoxLayout()
+        self._scroll = QScrollArea(self)
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._scroll.setAccessibleName("Password entries")
+        entries = QWidget()
+        self._rows_layout = QVBoxLayout(entries)
         self._rows_layout.setContentsMargins(0, 0, 0, 0)
-        layout.addLayout(self._rows_layout)
+        self._rows_layout.addStretch()
+        self._scroll.setWidget(entries)
+        self._scroll.setVisible(False)
+        layout.addWidget(self._scroll)
 
         controls = QHBoxLayout()
         self.add_button = QPushButton("Add Password", self)
@@ -94,7 +103,8 @@ class PasswordListWidget(QWidget):
         )
         row.editor.textChanged.connect(self.passwords_changed)
         self._rows.append(row)
-        self._rows_layout.addWidget(row)
+        self._rows_layout.insertWidget(len(self._rows) - 1, row)
+        self._resize_entries()
         self.passwords_changed.emit()
 
     def clear_passwords(self) -> None:
@@ -108,5 +118,12 @@ class PasswordListWidget(QWidget):
         self._rows_layout.removeWidget(row)
         row.editor.setEchoMode(QLineEdit.EchoMode.Password)
         row.editor.setText("")
+        row.hide()
         row.deleteLater()
+        self._resize_entries()
         self.passwords_changed.emit()
+
+    def _resize_entries(self) -> None:
+        self._scroll.setVisible(bool(self._rows))
+        height = self._rows_layout.sizeHint().height() + 2 * self._scroll.frameWidth()
+        self._scroll.setFixedHeight(min(height, 128))

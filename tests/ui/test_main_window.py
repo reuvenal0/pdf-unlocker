@@ -1,12 +1,14 @@
 """Tests for M3 desktop interactions and validation."""
 
+import threading
 from pathlib import Path
 
-from PySide6.QtCore import QMimeData, QPointF, QSettings, Qt, QUrl
+from PySide6.QtCore import QMimeData, QPointF, QSettings, Qt, QTimer, QUrl
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QPalette
 from PySide6.QtWidgets import QApplication, QFileDialog, QLineEdit
 
 from pdf_unlocker.config.settings import SettingsStore, Theme
+from pdf_unlocker.ui import file_table
 from pdf_unlocker.ui.main_window import MainWindow
 
 
@@ -43,7 +45,7 @@ def test_file_and_folder_dialogs_add_inputs(qtbot, tmp_path: Path, monkeypatch) 
     )
     window.add_folder_button.click()
 
-    assert window.file_table.rowCount() == 2
+    qtbot.waitUntil(lambda: window.file_table.rowCount() == 2, timeout=3000)
     assert window.file_table.valid_input_count == 2
 
 
@@ -77,10 +79,10 @@ def test_recursive_scan_and_remove_selected(qtbot, tmp_path: Path) -> None:
     qtbot.addWidget(window)
     window.add_paths([folder])
 
-    assert window.file_table.rowCount() == 1
+    qtbot.waitUntil(lambda: window.file_table.rowCount() == 1, timeout=3000)
 
     window.recursive_checkbox.setChecked(True)
-    assert window.file_table.rowCount() == 2
+    qtbot.waitUntil(lambda: window.file_table.rowCount() == 2, timeout=3000)
 
     removed_path = Path(window.file_table.item(0, 0).data(Qt.ItemDataRole.UserRole))
     window.file_table.selectRow(0)
@@ -118,7 +120,7 @@ def test_drop_zone_accepts_local_files(qtbot, tmp_path: Path) -> None:
     QApplication.sendEvent(window.drop_zone, drop_event)
 
     assert drop_event.isAccepted()
-    assert window.file_table.rowCount() == 1
+    qtbot.waitUntil(lambda: window.file_table.rowCount() == 1, timeout=3000)
 
 
 def test_validation_password_session_and_theme_settings(
@@ -132,6 +134,7 @@ def test_validation_password_session_and_theme_settings(
     window = MainWindow(store)
     qtbot.addWidget(window)
     window.add_paths([source])
+    qtbot.waitUntil(lambda: not window.file_table.is_scanning, timeout=3000)
 
     assert not window.unlock_button.isEnabled()
     window.password_list.add_password()
@@ -162,3 +165,67 @@ def test_validation_password_session_and_theme_settings(
     }
     settings.sync()
     assert "not-persisted" not in Path(settings.fileName()).read_text(encoding="utf-8")
+
+
+def test_slow_discovery_keeps_gui_responsive_and_discards_stale_rows(
+    qtbot, tmp_path: Path, monkeypatch
+) -> None:
+    first = tmp_path / "first.pdf"
+    first.touch()
+    second = tmp_path / "second.pdf"
+    second.touch()
+    started = threading.Event()
+    release = threading.Event()
+    discover = file_table.discover_pdfs
+
+    def slow_discovery(inputs, *, recursive):
+        if inputs == (first,):
+            started.set()
+            release.wait(5)
+        return discover(inputs, recursive=recursive)
+
+    monkeypatch.setattr(file_table, "discover_pdfs", slow_discovery)
+    store, _settings_file = _settings(tmp_path)
+    window = MainWindow(store)
+    qtbot.addWidget(window)
+    window.add_paths([first])
+    try:
+        qtbot.waitUntil(started.is_set, timeout=3000)
+        timer = threading.Event()
+        QTimer.singleShot(0, timer.set)
+        qtbot.waitUntil(timer.is_set, timeout=1000)
+        window.clear_files_button.click()
+        window.add_paths([second])
+        assert window.file_table.rowCount() == 0
+        assert not window.unlock_button.isEnabled()
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: not window.file_table.is_scanning, timeout=3000)
+    assert window.file_table.input_paths == (second,)
+
+
+def test_remove_last_row_updates_validation_without_discovery(
+    qtbot, tmp_path: Path, monkeypatch
+) -> None:
+    source = tmp_path / "source.pdf"
+    source.touch()
+    store, _settings_file = _settings(tmp_path)
+    window = MainWindow(store)
+    qtbot.addWidget(window)
+    window.add_paths([source])
+    window.password_list.add_password()
+    window.output_directory.setText(str(tmp_path))
+    qtbot.waitUntil(window.unlock_button.isEnabled, timeout=3000)
+    scan_requests = []
+    monkeypatch.setattr(
+        window.file_table, "_request_scan", lambda: scan_requests.append(True)
+    )
+
+    window.file_table.cellWidget(0, 4).click()
+    window._start_batch()
+
+    assert not scan_requests
+    assert window.file_table.rowCount() == 0
+    assert not window.unlock_button.isEnabled()
+    assert window._thread is None
+    assert window.password_list.count == 1
