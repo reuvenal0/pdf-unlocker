@@ -1,9 +1,37 @@
 # Release status
 
-Version `0.1.0` is in release-candidate preparation. Windows and Linux
-packages have passed local verification, and the Intel macOS package passed
-its hosted CI smoke test. The all-platform release staging workflow awaits
-its first run.
+Version `0.1.0` is in release-candidate preparation for Windows x64, Apple
+Silicon macOS, and Ubuntu x64. Packaging checks the qpdf library loaded by the
+actual executable. The currently pinned pikepdf wheel leaves the security
+gate blocked. The macOS 15 and Ubuntu 22.04 release jobs still need native
+runner verification.
+
+## Privacy and publication controls
+
+- Native Windows checks passed with 169 tests and two POSIX-only skips.
+  Ubuntu 24.04 WSL checks passed with 169 tests and two Windows-only skips.
+  The extracted Linux smoke test reported qpdf 12.4.2 and exported no artifact.
+- CI pins actions and Python wheel hashes, scans code and history for secrets,
+  and reviews pull-request dependency changes. The package validation workflow
+  has no artifact uploads.
+- The release remains blocked on patched bundled qpdf, maintained CPython for
+  all targets, platform verification, signing decisions, and distribution review.
+
+## Release hardening verification
+
+- Windows 11 x64, Python 3.12.10. The full suite passed with 161 tests
+  and one POSIX-only test skipped. Ruff lint, Ruff format, strict mypy,
+  and `pip check` passed.
+- A temporary Windows executable passed the native Qt and synthetic PDF
+  smoke test. The executable reported qpdf 12.4.2 and the release gate
+  prevented it from reaching the publication directory.
+- Ubuntu 24.04 under WSL, Python 3.12.3. The full suite passed with 160 tests
+  and two Windows-only tests skipped. The extracted Linux package passed the
+  offscreen Qt and PDF smoke test, reported qpdf 12.4.2, and was rejected by
+  the release gate. The Ubuntu 22.04 X11 release runner is still pending.
+- Both workflows passed actionlint. PyPI metadata showed compatible
+  wheels for the applicable pinned dependencies on Windows x64, macOS
+  ARM64, and Ubuntu 22.04 x64. Hosted release jobs remain to be run.
 
 ## Password panel update
 
@@ -51,20 +79,18 @@ OneDrive output failure reported on Windows 11 and the local-folder workaround.
 | Ubuntu 22.04 x64, Python 3.12.16 | 143 tests passed and the Windows junction test was skipped. The extracted archive passed its X11 smoke test in a fresh container without system Python. |
 | Coverage | 90% overall and 92% core, with branch coverage enabled |
 | Development and workflow checks | Ruff lint and format, mypy, pip check, and actionlint passed. A wheel built with setuptools 77.0.1. |
-| Hosted CI | The source suite passed on Windows, Ubuntu, and both macOS architectures. The extracted Intel macOS package passed its native smoke test. [GitHub Actions](https://github.com/reuvenal0/pdf-unlocker/actions/runs/47193462157) |
+
 
 Integration tests exercise encrypted PDFs with empty, Unicode, and whitespace
 passwords. They check source integrity, output collision protection,
 cancellation and cleanup, and preservation of metadata, bookmarks,
 attachments, and form fields.
 
-The Intel CI and release jobs now build qpdf before installing pikepdf. Intel
-branch CI also builds and smoke-tests the extracted application package.
-
 ## Remaining before public distribution
 
-- Run **Stage release** on the final candidate, including the Intel and
-  Apple Silicon macOS builds.
+- Verify an upstream-patched qpdf and a maintained CPython build on all
+  three targets. Run **Validate local package builds** on protected main.
+- Keep artifact upload disabled until security and distribution approval.
 - Rebuild and verify the redesigned workspace in the distribution packages
   on Windows, macOS, and Linux.
 - Check the staged packages on clean Windows and macOS desktops.

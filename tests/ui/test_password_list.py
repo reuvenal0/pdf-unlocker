@@ -1,5 +1,6 @@
 """Tests for session-only password controls."""
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QLineEdit, QPushButton, QScrollArea
 
 from pdf_unlocker.ui.password_list import PasswordListWidget
@@ -23,7 +24,11 @@ def test_passwords_are_hidden_editable_and_removable(qtbot) -> None:
         if button.accessibleName() == "Show password 1"
     )
     show_button.click()
-    assert row.echoMode() is QLineEdit.EchoMode.Normal
+    assert row.echoMode() is QLineEdit.EchoMode.Password
+    preview = widget._rows[0]._preview
+    assert preview.text() == row.text()
+    assert preview.textFormat() is Qt.TextFormat.PlainText
+    assert preview.textInteractionFlags() == Qt.TextInteractionFlag.NoTextInteraction
     assert show_button.text() == "Hide"
 
     remove_button = next(
@@ -50,12 +55,17 @@ def test_password_clear_erases_values(qtbot) -> None:
         if button.accessibleName() == "Show password 1"
     )
     show_button.click()
-    assert row.echoMode() is QLineEdit.EchoMode.Normal
+    assert row.echoMode() is QLineEdit.EchoMode.Password
+    preview = widget._rows[0]._preview
+    assert preview.text() == row.text()
+    assert preview.textFormat() is Qt.TextFormat.PlainText
+    assert preview.textInteractionFlags() == Qt.TextInteractionFlag.NoTextInteraction
 
     widget.clear_passwords()
 
     assert widget.passwords() == ()
     assert row.text() == ""
+    assert preview.text() == ""
     assert row.echoMode() is QLineEdit.EchoMode.Password
     row.undo()
     assert row.text() == ""

@@ -5,11 +5,13 @@ from pathlib import Path
 
 from PySide6.QtCore import QMimeData, QPoint, QPointF, QSettings, Qt, QTimer, QUrl
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QPalette
-from PySide6.QtWidgets import QApplication, QFileDialog, QLineEdit, QScrollArea
+from PySide6.QtWidgets import QApplication, QLineEdit, QScrollArea
 
 from pdf_unlocker.config.settings import SettingsStore, Theme
+from pdf_unlocker.models import FileStatus, ProcessingResult
 from pdf_unlocker.ui import file_table
 from pdf_unlocker.ui.main_window import MainWindow
+from pdf_unlocker.ui.path_dialog import PathDialog
 
 
 def _settings(tmp_path: Path) -> tuple[SettingsStore, QSettings]:
@@ -33,15 +35,13 @@ def test_file_and_folder_dialogs_add_inputs(qtbot, tmp_path: Path, monkeypatch) 
     qtbot.addWidget(window)
 
     monkeypatch.setattr(
-        QFileDialog,
-        "getOpenFileNames",
-        lambda *_args, **_kwargs: ([str(first)], "PDF files"),
+        "pdf_unlocker.ui.main_window.choose_paths",
+        lambda *_args, **_kwargs: [first],
     )
     window.add_files_button.click()
     monkeypatch.setattr(
-        QFileDialog,
-        "getExistingDirectory",
-        lambda *_args, **_kwargs: str(folder),
+        "pdf_unlocker.ui.main_window.choose_paths",
+        lambda *_args, **_kwargs: [folder],
     )
     window.add_folder_button.click()
 
@@ -58,9 +58,8 @@ def test_output_directory_dialog_sets_selection(
     window = MainWindow(store)
     qtbot.addWidget(window)
     monkeypatch.setattr(
-        QFileDialog,
-        "getExistingDirectory",
-        lambda *_args, **_kwargs: str(output),
+        "pdf_unlocker.ui.main_window.choose_paths",
+        lambda *_args, **_kwargs: [output],
     )
 
     window.browse_output_button.click()
@@ -333,3 +332,42 @@ def test_remove_last_row_updates_validation_without_discovery(
     assert not window.unlock_button.isEnabled()
     assert window._thread is None
     assert window.password_list.count == 1
+
+
+def test_rescan_retires_only_results_for_changed_files(qtbot, tmp_path) -> None:
+    changed = tmp_path / "changed.pdf"
+    stable = tmp_path / "stable.pdf"
+    for path in (changed, stable):
+        path.touch()
+    table = file_table.FileTableWidget()
+    qtbot.addWidget(table)
+    table.add_inputs([changed, stable], recursive=False)
+    qtbot.waitUntil(lambda: not table.is_scanning)
+    for path in (changed, stable):
+        table.set_result(ProcessingResult(path, path, FileStatus.UNLOCKED))
+    changed.write_bytes(b"updated source")
+    table.set_recursive(True)
+    qtbot.waitUntil(lambda: not table.is_scanning)
+    assert table.item(0, 2).text() == "Pending"
+    assert table.item(0, 3).text() == ""
+    assert table.item(1, 2).text() == "Unlocked"
+
+
+def test_path_dialog_does_not_persist_qt_directory_history(qtbot, tmp_path):
+    from PySide6.QtWidgets import QWidget
+
+    settings = QSettings(QSettings.Scope.UserScope, "QtProject")
+    settings.beginGroup("FileDialog")
+    history = {key: settings.value(key) for key in settings.allKeys()}
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    dialog = PathDialog(parent, "Choose folder", directory=True, initial=str(tmp_path))
+    qtbot.addWidget(dialog)
+    child = tmp_path / "private"
+    child.mkdir()
+    dialog._location.setText(str(child))
+    dialog._enter_location()
+    dialog.accept()
+    assert [Path(path) for path in dialog.paths] == [child]
+    settings.sync()
+    assert {key: settings.value(key) for key in settings.allKeys()} == history

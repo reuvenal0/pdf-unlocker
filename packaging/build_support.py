@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib.metadata
-import os
 import platform
 import struct
 import sys
@@ -209,9 +208,6 @@ def _dependency_notices(project_root: Path) -> str:
                 "",
             )
         )
-
-    if native_notices := os.environ.get("PDF_UNLOCKER_NATIVE_NOTICES"):
-        sections.extend((Path(native_notices).read_text(encoding="utf-8").strip(), ""))
 
     return "\n".join(sections)
 

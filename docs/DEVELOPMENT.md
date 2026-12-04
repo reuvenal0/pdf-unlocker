@@ -36,13 +36,6 @@ sudo apt-get update
 sudo apt-get install --yes libdbus-1-3 libegl1 libgl1
 ```
 
-On macOS Intel, pikepdf builds from source and needs qpdf headers and a
-shared library. CI and release packaging use
-[`build-intel-macos-qpdf.sh`](../.github/scripts/build-intel-macos-qpdf.sh)
-to build qpdf with its native crypto provider. See the
-[pikepdf source-build guide](https://pikepdf.readthedocs.io/en/latest/source_build.html)
-for local setup.
-
 For headless GUI test runs, set `QT_QPA_PLATFORM=offscreen` (CI sets this
 automatically).
 
@@ -57,9 +50,18 @@ pytest
 pytest --cov=pdf_unlocker --cov-report=term-missing
 ```
 
-CI runs the project checks with Python 3.12 on Ubuntu 22.04, Windows, and both
-macOS architectures. Ruff excludes the historical `unlock_pdfs.py` reference
-script from linting and formatting.
+CI runs on Ubuntu 22.04 x64 with Python 3.12.16 and on Windows x64 and
+Apple Silicon macOS with Python 3.12.10 for compatibility testing.
+Use the same [wheel hash lock](../packaging/requirements-lock.txt) as CI.
+Update the dependency constraints and wheel hashes together and review native
+libraries separately.
+To reproduce the Python environment in a fresh virtual environment, run:
+
+```sh
+python -m pip --isolated install --require-hashes --only-binary=:all: --no-deps --index-url https://pypi.org/simple -r packaging/requirements-lock.txt
+python -m pip --isolated install --no-index --no-build-isolation --no-deps -e ".[dev]"
+python -m pip check
+```
 
 ### Verify the desktop workspace visually
 
@@ -93,8 +95,8 @@ on Linux to test X11. The smoke test loads the Qt window resources and unlocks
 a temporary synthetic encrypted PDF. Existing output artifacts are never
 overwritten.
 
-The native build creates a Windows x64 `.exe`, a macOS architecture-specific
-`.zip`, or a Linux x64 `.tar.gz`. Do not build an architecture from a different
-host. On Apple Silicon and Intel Macs, run the command on matching hardware to
-produce the corresponding bundle. See [Release](RELEASE.md) for baselines,
+The native build creates a Windows x64 `.exe`, a macOS ARM64 `.zip`, or an
+Ubuntu x64 `.tar.gz`. Build each artifact on its target operating system and
+architecture. Publication requires the packaged process to report a stable
+qpdf version of at least 12.4.3 and CPython 3.12.16 or later. See [Release](RELEASE.md) for baselines,
 system requirements, and signing/licensing limitations.

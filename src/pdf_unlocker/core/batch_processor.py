@@ -9,6 +9,7 @@ from time import perf_counter
 from pdf_unlocker.core import output_service
 from pdf_unlocker.core.cancellation import CancellationToken
 from pdf_unlocker.core.discovery import DiscoveryResult, discover_pdfs
+from pdf_unlocker.core.local_paths import is_supported_local_path
 from pdf_unlocker.core.pdf_engine import unlock_pdf
 from pdf_unlocker.models import BatchSummary, FileStatus, ProcessingResult
 
@@ -55,7 +56,6 @@ def _candidate_destination(
             and not destination.exists()
             and not destination.is_symlink()
         ):
-            reserved_names.add(key)
             return destination
         index += 1
 
@@ -115,6 +115,8 @@ def process_batch(
         if not destination_scan_complete:
             destination_scan_complete = True
             try:
+                if not is_supported_local_path(output_directory):
+                    raise OSError("Unsupported output path.")
                 reserved_names.update(
                     child.name.casefold() for child in output_directory.iterdir()
                 )
@@ -156,6 +158,7 @@ def process_batch(
                     output_directory,
                     passwords,
                     destination=destination,
+                    expected_source=entry,
                 )
             else:
                 result = unlock_pdf(
@@ -164,6 +167,7 @@ def process_batch(
                     passwords,
                     destination=destination,
                     cancellation_token=token,
+                    expected_source=entry,
                 )
         except Exception:
             result = ProcessingResult(
@@ -172,6 +176,8 @@ def process_batch(
                 status=FileStatus.UNEXPECTED_ERROR,
                 error="An unexpected processing error occurred.",
             )
+        if result.status is FileStatus.UNLOCKED:
+            reserved_names.add(destination.name.casefold())
         record(result)
 
     return BatchSummary(tuple(results), elapsed_seconds=perf_counter() - started_at)

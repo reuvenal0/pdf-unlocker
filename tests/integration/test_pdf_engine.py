@@ -110,7 +110,10 @@ def test_cleanup_warning_preserves_successful_output(
     output = tmp_path / "output"
     output.mkdir()
 
-    def fail_cleanup(_path):
+    staged = []
+
+    def fail_cleanup(temporary):
+        staged.append(temporary)
         raise OSError("private filesystem error")
 
     with monkeypatch.context() as patch:
@@ -121,7 +124,8 @@ def test_cleanup_warning_preserves_successful_output(
     assert result.warning == "Unable to remove the temporary output file."
     assert result.destination == output / source.name
     _assert_unencrypted_output(result.destination)
-    assert len(list(output.glob(".pdf-unlocker-*.tmp"))) == 1
+    assert len(list(output.glob(".pdf-unlocker-*/output.tmp"))) == 1
+    output_service.cleanup_temporary_output(staged[0])
 
 
 @pytest.mark.parametrize(
@@ -177,13 +181,14 @@ def test_passwords_are_tried_in_order_and_stop_at_first_success(
     )
 
     assert calls[:3] == [
-        (source, ""),
-        (source, "synthetic-wrong"),
-        (source, correct_password),
+        (calls[0][0], ""),
+        (calls[0][0], "synthetic-wrong"),
+        (calls[0][0], correct_password),
     ]
     assert len(calls) == 4
-    assert calls[3][0].parent == output_directory
-    assert calls[3][0].name.startswith(".pdf-unlocker-")
+    assert not isinstance(calls[0][0], Path)
+    assert all(call[0] is calls[0][0] for call in calls[:3])
+    assert calls[3][0] is not calls[0][0]
     assert calls[3][1] == ""
     assert result.status is FileStatus.UNLOCKED
     assert result.attempts == 2

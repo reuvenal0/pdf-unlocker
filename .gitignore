@@ -29,6 +29,25 @@ htmlcov/
 .env.*
 !.env.example
 /last step.txt
+/.aws/
+/.codex/
+/.agents/
+*.pdf
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.kdbx
+id_rsa*
+id_ed25519*
+*.dmp
+*.log
+*.sqlite
+*.sqlite3
+*.bak
+release-output/
+staged/
 
 # Editors and operating systems
 .vscode/

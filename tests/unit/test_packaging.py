@@ -2,6 +2,7 @@
 
 import runpy
 import struct
+import subprocess
 import tarfile
 from pathlib import Path
 
@@ -87,13 +88,54 @@ def test_build_manifest_includes_versions_and_native_paths(tmp_path: Path) -> No
     assert "local.dll" not in manifest
 
 
-def test_dependency_notice_includes_source_built_native_components(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    native_notices = tmp_path / "native.txt"
-    native_notices.write_text("## qpdf (built from source)\n", encoding="utf-8")
-    monkeypatch.setenv("PDF_UNLOCKER_NATIVE_NOTICES", str(native_notices))
+@pytest.mark.parametrize(
+    ("version", "accepted"),
+    [
+        ("12.4.2", False),
+        ("12.4.3rc1", False),
+        ("1!12.4.3", False),
+        ("12.4.3+local", False),
+        ("12.4.3", True),
+    ],
+)
+def test_package_gate_checks_qpdf_loaded_by_the_executable(
+    tmp_path, monkeypatch, version, accepted
+):
+    executable = tmp_path / "bundled-app"
+    report = tmp_path / "loaded-version.txt"
 
-    notices = BUILD_SUPPORT["_dependency_notices"](PROJECT_ROOT)
+    def record_runtime(command, **_kwargs):
+        assert command == [str(executable), "--packaging-smoke-test", str(report)]
+        report.write_text(version, encoding="utf-8")
 
-    assert "## qpdf (built from source)" in notices
+    monkeypatch.setattr(subprocess, "run", record_runtime)
+    smoke = BUILD_FUNCTIONS["_smoke_test"]
+    if accepted:
+        assert smoke(executable, report, native=True) == version
+    else:
+        with pytest.raises(RuntimeError, match="Release packaging requires"):
+            smoke(executable, report, native=True)
+
+
+@pytest.mark.parametrize(
+    ("system", "machine", "expected"),
+    [
+        ("win32", "AMD64", "PDF-Unlocker-Windows-x64"),
+        ("darwin", "arm64", "PDF-Unlocker-macOS-arm64"),
+        ("linux", "x86_64", "PDF-Unlocker-Linux-x64"),
+        ("darwin", "x86_64", None),
+    ],
+)
+def test_native_package_targets(monkeypatch, system, machine, expected):
+    import platform
+    import sys
+
+    target = BUILD_FUNCTIONS["_target"]
+    monkeypatch.setattr(platform, "machine", lambda: machine)
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "platform", system)
+        if expected is None:
+            with pytest.raises(RuntimeError, match="Unsupported native build target"):
+                target()
+        else:
+            assert target()[1] == expected

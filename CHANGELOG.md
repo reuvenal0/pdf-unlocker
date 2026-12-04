@@ -2,6 +2,12 @@
 
 ## 0.1.0 release candidate
 
+- Limit packaged platform support to Windows x64, Apple Silicon macOS, and Ubuntu x64.
+- Use private output staging and keep the selected source open throughout authentication.
+- Browse files and folders without persistent dialog history.
+- Clear stale queue results on rescan and reuse names when a file produces no output.
+- Verify the qpdf version from inside each packaged application before staging.
+
 - Unlock batches of PDFs offline with passwords supplied for the current run.
   Add files and folders by selection or drag and drop, with optional recursive
   scanning.

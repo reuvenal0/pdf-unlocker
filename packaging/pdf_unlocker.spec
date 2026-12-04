@@ -44,21 +44,15 @@ datas = (
 binaries = []
 hiddenimports = []
 
-target_arch = os.environ.get("PDF_UNLOCKER_TARGET_ARCH")
 if sys.platform == "win32":
     if platform.machine().casefold() not in ("amd64", "x86_64"):
         raise RuntimeError("The Windows packaging target must be x64.")
     app_name = "PDF-Unlocker-Windows-x64"
     app_icon = str(build_inputs["windows"])
 elif sys.platform == "darwin":
-    host_arch = platform.machine().casefold()
-    target_arch = target_arch or host_arch
-    if target_arch not in ("arm64", "x86_64") or target_arch != host_arch:
-        raise RuntimeError(
-            "Build macOS artifacts natively on the matching arm64 or x86_64 host."
-        )
-    arch_label = "arm64" if target_arch == "arm64" else "x64"
-    app_name = f"PDF-Unlocker-macOS-{arch_label}"
+    if platform.machine().casefold() != "arm64":
+        raise RuntimeError("Build the macOS package on an Apple Silicon host.")
+    app_name = "PDF-Unlocker-macOS-arm64"
     app_icon = str(build_inputs["macos"])
 elif sys.platform == "linux":
     if platform.machine().casefold() not in ("amd64", "x86_64"):
@@ -122,7 +116,7 @@ else:
         console=False,
         disable_windowed_traceback=False,
         argv_emulation=False,
-        target_arch=target_arch if sys.platform == "darwin" else None,
+        target_arch="arm64" if sys.platform == "darwin" else None,
         codesign_identity=None,
         entitlements_file=None,
         exclude_binaries=True,
@@ -148,5 +142,5 @@ else:
                 "CFBundleShortVersionString": project_version,
                 "NSHighResolutionCapable": True,
             },
-            target_arch=target_arch,
+            target_arch="arm64",
         )

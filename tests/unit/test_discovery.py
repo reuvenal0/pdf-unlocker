@@ -88,7 +88,7 @@ def test_discovery_supports_unicode_hebrew_and_space_paths(
     assert result.errors == ()
 
 
-def test_discovery_deduplicates_file_symlinks_and_skips_directory_symlinks(
+def test_discovery_rejects_file_symlinks_and_skips_directory_symlinks(
     tmp_path: Path,
 ) -> None:
     directory = tmp_path / "input"
@@ -106,8 +106,9 @@ def test_discovery_deduplicates_file_symlinks_and_skips_directory_symlinks(
     result = discovery.discover_pdfs((directory,), recursive=True)
 
     assert len(result.files) == 1
-    assert result.files[0].resolve() == source.resolve()
-    assert result.errors == ()
+    assert result.files == (source,)
+    assert [error.source for error in result.errors] == [alias]
+    assert result.errors[0].status is FileStatus.IO_ERROR
 
 
 def test_selected_directory_symlink_is_reported_without_traversal(

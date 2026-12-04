@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import stat
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -19,14 +20,15 @@ def test_temporary_output_is_created_in_destination_with_restricted_mode(
 
     temporary = output_service.create_temporary_output(output_directory)
 
-    assert temporary.parent == output_directory
-    assert temporary.name.startswith(".pdf-unlocker-")
-    assert temporary.exists()
+    assert temporary.path.parent.parent == output_directory
+    assert temporary.path.parent.name.startswith(".pdf-unlocker-")
+    assert temporary.path.exists()
     if os.name == "posix":
-        assert stat.S_IMODE(temporary.stat().st_mode) & 0o077 == 0
+        assert stat.S_IMODE(temporary.path.stat().st_mode) & 0o077 == 0
+        assert stat.S_IMODE(temporary.path.parent.stat().st_mode) == 0o700
 
     output_service.cleanup_temporary_output(temporary)
-    assert not temporary.exists()
+    assert not temporary.path.parent.exists()
 
 
 def test_temporary_output_requires_existing_output_directory(tmp_path: Path) -> None:
@@ -116,113 +118,110 @@ def test_validate_destination_handles_resolution_loops(
 def test_publish_output_uses_hard_link_and_leaves_cleanup_to_caller(
     tmp_path: Path,
 ) -> None:
-    temporary = tmp_path / ".pdf-unlocker-temp"
+    temporary = output_service.create_temporary_output(tmp_path)
     destination = tmp_path / "destination.pdf"
-    temporary.write_bytes(b"complete output")
-
-    output_service.publish_output(temporary, destination)
-
-    assert destination.read_bytes() == b"complete output"
-    assert temporary.samefile(destination)
-
-
-def test_publish_output_never_overwrites_existing_destination(
-    tmp_path: Path,
-) -> None:
-    temporary = tmp_path / ".pdf-unlocker-temp"
-    destination = tmp_path / "destination.pdf"
-    temporary.write_bytes(b"new output")
-    destination.write_bytes(b"existing output")
-
-    with pytest.raises(FileExistsError):
+    try:
+        temporary.stream.write(b"complete output")
+        temporary.stream.flush()
         output_service.publish_output(temporary, destination)
+        assert destination.read_bytes() == b"complete output"
+        assert temporary.path.samefile(destination)
+    finally:
+        output_service.cleanup_temporary_output(temporary)
+    assert destination.read_bytes() == b"complete output"
 
-    assert destination.read_bytes() == b"existing output"
-    assert temporary.exists()
 
-
-def test_publish_output_does_not_overwrite_concurrent_destination(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    temporary = tmp_path / ".pdf-unlocker-temp"
+@pytest.mark.parametrize("concurrent", [False, True])
+def test_publish_output_preserves_existing_destination(
+    tmp_path, monkeypatch, concurrent
+):
+    temporary = output_service.create_temporary_output(tmp_path)
     destination = tmp_path / "destination.pdf"
-    temporary.write_bytes(b"new output")
     real_link = os.link
 
-    def create_competing_file(
-        source: str | os.PathLike[str],
-        target: str | os.PathLike[str],
-        *args: object,
-        **kwargs: object,
-    ) -> None:
-        destination.write_bytes(b"concurrent output")
-        real_link(source, target, *args, **kwargs)
+    def create_competing_file(*args, **kwargs):
+        destination.write_bytes(b"existing output")
+        real_link(*args, **kwargs)
 
-    monkeypatch.setattr(output_service.os, "link", create_competing_file)
-
-    with pytest.raises(FileExistsError):
-        output_service.publish_output(temporary, destination)
-
-    assert destination.read_bytes() == b"concurrent output"
-    assert temporary.exists()
-
-
-def test_cleanup_failure_never_unlinks_published_destination(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    temporary = tmp_path / ".pdf-unlocker-temp"
-    destination = tmp_path / "destination.pdf"
-    temporary.write_bytes(b"complete output")
-    original_unlink = Path.unlink
-
-    unlinks: list[Path] = []
-
-    def fail_temporary_unlink(
-        path: Path,
-        *,
-        missing_ok: bool = False,
-    ) -> None:
-        unlinks.append(path)
-        if path == temporary:
-            raise PermissionError("private temporary path")
-        original_unlink(path, missing_ok=missing_ok)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(Path, "unlink", fail_temporary_unlink)
-        output_service.publish_output(temporary, destination)
-        with pytest.raises(PermissionError):
-            output_service.cleanup_temporary_output(temporary)
-
-    assert unlinks == [temporary]
-    assert destination.read_bytes() == b"complete output"
-    assert temporary.exists()
-    output_service.cleanup_temporary_output(temporary)
+    if concurrent:
+        monkeypatch.setattr(output_service.os, "link", create_competing_file)
+    else:
+        destination.write_bytes(b"existing output")
+    try:
+        with pytest.raises(FileExistsError):
+            output_service.publish_output(temporary, destination)
+        assert destination.read_bytes() == b"existing output"
+        assert temporary.path.exists()
+    finally:
+        output_service.cleanup_temporary_output(temporary)
 
 
-def test_temporary_output_is_removed_when_descriptor_close_fails(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    real_mkstemp = output_service.tempfile.mkstemp
-    real_close = os.close
-    temporary_paths: list[Path] = []
+def test_initialization_failure_removes_private_stage(tmp_path, monkeypatch):
+    def fail_open(*_args, **_kwargs):
+        raise PermissionError("private open failure")
 
-    def track_mkstemp(*args: object, **kwargs: object) -> tuple[int, str]:
-        descriptor, name = real_mkstemp(*args, **kwargs)
-        temporary_paths.append(Path(name))
-        return descriptor, name
-
-    def close_then_fail(descriptor: int) -> None:
-        real_close(descriptor)
-        raise OSError("private close error")
-
-    monkeypatch.setattr(output_service.tempfile, "mkstemp", track_mkstemp)
-    monkeypatch.setattr(output_service.os, "close", close_then_fail)
-
-    with pytest.raises(OSError, match="private close error"):
+    if os.name == "nt":
+        monkeypatch.setattr(Path, "open", fail_open)
+    else:
+        monkeypatch.setattr(os, "fdopen", fail_open)
+    with pytest.raises(PermissionError, match="private open failure"):
         output_service.create_temporary_output(tmp_path)
+    assert list(tmp_path.iterdir()) == []
 
-    assert len(temporary_paths) == 1
-    assert not temporary_paths[0].exists()
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows stage DACL")
+def test_windows_stage_does_not_inherit_output_directory_acl(tmp_path):
+    staged = output_service.create_temporary_output(tmp_path)
+    try:
+        directory = str(staged.path.parent)
+        result = subprocess.run(
+            ["icacls.exe", directory],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=15,
+        )
+        assert "(I)" not in result.stdout
+        assert "(OI)(CI)(F)" in result.stdout
+        owner_rights = subprocess.run(
+            ["icacls.exe", directory, "/findsid", "*S-1-3-4"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=15,
+        )
+        assert directory in owner_rights.stdout
+    finally:
+        output_service.cleanup_temporary_output(staged)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX directory descriptors")
+def test_publication_uses_open_staging_directory_after_rename(tmp_path):
+    staged = output_service.create_temporary_output(tmp_path)
+    original_directory = staged.path.parent
+    moved_directory = original_directory.with_name("moved-stage")
+    destination = tmp_path / "destination.pdf"
+    try:
+        staged.stream.write(b"verified content")
+        staged.stream.flush()
+        original_directory.rename(moved_directory)
+        try:
+            output_service.publish_output(staged, destination)
+            assert destination.read_bytes() == b"verified content"
+        finally:
+            moved_directory.rename(original_directory)
+    finally:
+        output_service.cleanup_temporary_output(staged)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX directory descriptors")
+def test_cleanup_keeps_replacement_directory(tmp_path):
+    staged = output_service.create_temporary_output(tmp_path)
+    expected = staged.path.parent
+    moved = tmp_path / "moved"
+    expected.rename(moved)
+    expected.mkdir()
+    with pytest.raises(OSError, match="changed before cleanup"):
+        staged.close()
+    assert expected.is_dir()
+    assert not list(moved.iterdir())

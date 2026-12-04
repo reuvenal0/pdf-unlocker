@@ -95,3 +95,43 @@ def test_missing_output_directory_returns_a_per_file_io_result(
     assert summary.results[0].destination is None
     assert not output_directory.exists()
     assert _sha256(source) == original_hash
+
+
+def test_skipped_pdf_does_not_consume_an_available_name(tmp_path: Path) -> None:
+    first = tmp_path / "report.pdf"
+    with pikepdf.Pdf.new() as pdf:
+        pdf.add_blank_page()
+        pdf.save(first)
+    other = tmp_path / "other"
+    other.mkdir()
+    second = other / first.name
+    _write_encrypted_pdf(second, "known")
+    output = tmp_path / "output"
+    output.mkdir()
+
+    summary = process_batch((first, second), output, ("known",))
+
+    assert [result.status for result in summary.results] == [
+        FileStatus.ALREADY_UNLOCKED,
+        FileStatus.UNLOCKED,
+    ]
+    assert summary.results[1].destination == output / first.name
+
+
+def test_batch_checks_identity_of_opened_file(tmp_path: Path) -> None:
+    source = tmp_path / "source.pdf"
+    replacement = tmp_path / "replacement.pdf"
+    output = tmp_path / "output"
+    output.mkdir()
+    _write_encrypted_pdf(source, "known")
+    _write_encrypted_pdf(replacement, "known")
+
+    def replace_before_open(path: Path) -> None:
+        replacement.replace(path)
+
+    summary = process_batch(
+        (source,), output, ("known",), file_started_callback=replace_before_open
+    )
+    assert summary.results[0].status is FileStatus.IO_ERROR
+    assert "changed" in (summary.results[0].error or "")
+    assert not list(output.iterdir())

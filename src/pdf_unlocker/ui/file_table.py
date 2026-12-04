@@ -1,6 +1,7 @@
 """Display an asynchronously discovered selection of PDFs."""
 
 import os
+from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import (
@@ -27,6 +28,13 @@ from PySide6.QtWidgets import (
 
 from pdf_unlocker.core.discovery import DiscoveredFile, DiscoveryResult, discover_pdfs
 from pdf_unlocker.models import FileStatus, ProcessingResult
+
+
+def _tooltip(text: str) -> str:
+    if "<" not in text:
+        return text
+    return "<qt>" + escape(text).replace("\n", "<br>") + "</qt>"
+
 
 _WARNING_ROLE = Qt.ItemDataRole.UserRole + 1
 
@@ -233,6 +241,7 @@ class FileTableWidget(QTableWidget):
         self.selection_changed.emit()
 
     def _replace_rows(self, discovery: DiscoveryResult) -> None:
+        previous_files = self._files
         self._files = {
             entry.path: entry
             for entry in discovery.entries
@@ -247,6 +256,8 @@ class FileTableWidget(QTableWidget):
             path: result
             for path, result in self._results.items()
             if path in self._files
+            and path in previous_files
+            and previous_files[path].matches(self._files[path].details)
         }
         self._paths = [*self._files, *self._errors]
         self._row_by_path = {path: row for row, path in enumerate(self._paths)}
@@ -255,7 +266,7 @@ class FileTableWidget(QTableWidget):
         for row, path in enumerate(self._paths):
             name = QTableWidgetItem(path.name or str(path))
             name.setData(Qt.ItemDataRole.UserRole, str(path))
-            name.setToolTip(str(path))
+            name.setToolTip(_tooltip(str(path)))
             self.setItem(row, 0, name)
             entry = self._files.get(path)
             size = QTableWidgetItem(
@@ -274,7 +285,7 @@ class FileTableWidget(QTableWidget):
             remove.setProperty("quiet", True)
             remove.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             remove.setAccessibleName(f"Remove {path.name}")
-            remove.setToolTip(f"Remove {path.name}")
+            remove.setToolTip(_tooltip(f"Remove {path.name}"))
             remove.clicked.connect(
                 lambda _checked=False, selected=path: self._remove_rows(
                     {self._row_by_path[selected]}
@@ -290,10 +301,10 @@ class FileTableWidget(QTableWidget):
             status.setText(f"{status.text()} (warning)")
         details = [text for text in (result.error, result.warning) if text]
         status.setToolTip(
-            "\n".join([status.text(), *(details or [str(result.source)])])
+            _tooltip("\n".join([status.text(), *(details or [str(result.source)])]))
         )
         self.setItem(row, 2, status)
         output = QTableWidgetItem(result.destination.name if result.destination else "")
         if result.destination is not None:
-            output.setToolTip(str(result.destination))
+            output.setToolTip(_tooltip(str(result.destination)))
         self.setItem(row, 3, output)

@@ -97,8 +97,8 @@ def test_worker_keeps_gui_responsive_and_cancels_cooperatively(
         _stall_batch(started, release, worker_thread_ids),
     )
     monkeypatch.setattr(
-        QMessageBox,
-        "information",
+        MainWindow,
+        "_show_plain_summary",
         lambda _parent, _title, text: summaries.append(text),
     )
     window, _source = _ready_window(qtbot, tmp_path)
@@ -192,7 +192,7 @@ def test_worker_keeps_gui_responsive_and_cancels_cooperatively(
 def test_worker_reports_changed_file_on_original_row(
     qtbot, tmp_path, monkeypatch, change
 ) -> None:
-    monkeypatch.setattr(QMessageBox, "information", lambda *_args: None)
+    monkeypatch.setattr(MainWindow, "_show_plain_summary", lambda *_args: None)
     window, source = _ready_window(qtbot, tmp_path)
     if change == "modified":
         source.write_bytes(b"changed after selection")
@@ -249,8 +249,8 @@ def test_real_batch_runs_in_worker_and_can_be_restarted(
     summaries: list[str] = []
     opened_urls = []
     monkeypatch.setattr(
-        QMessageBox,
-        "information",
+        MainWindow,
+        "_show_plain_summary",
         lambda _parent, _title, text: summaries.append(text),
     )
     monkeypatch.setattr(
@@ -340,8 +340,8 @@ def test_gui_batch_unlocks_multiple_exact_passwords(
     window.output_directory.setText(str(output))
     summary_messages: list[str] = []
     monkeypatch.setattr(
-        QMessageBox,
-        "information",
+        MainWindow,
+        "_show_plain_summary",
         lambda _parent, _title, text: summary_messages.append(text),
     )
 
@@ -399,7 +399,9 @@ def test_output_permission_denial_explains_how_to_retry(
     monkeypatch.setattr(output_service, operation, denied)
     summaries: list[str] = []
     monkeypatch.setattr(
-        QMessageBox, "information", lambda _parent, _title, text: summaries.append(text)
+        MainWindow,
+        "_show_plain_summary",
+        lambda _parent, _title, text: summaries.append(text),
     )
 
     qtbot.waitUntil(window.unlock_button.isEnabled, timeout=3000)
@@ -451,8 +453,8 @@ def test_batch_summary_shows_sanitized_per_file_failure_reasons(
     window.output_directory.setText(str(output))
     summary_messages: list[str] = []
     monkeypatch.setattr(
-        QMessageBox,
-        "information",
+        MainWindow,
+        "_show_plain_summary",
         lambda _parent, _title, text: summary_messages.append(text),
     )
 
@@ -561,8 +563,8 @@ def test_close_confirmation_handles_batch_finishing_while_prompt_is_open(
 
     monkeypatch.setattr(QMessageBox, "question", finish_during_confirmation)
     monkeypatch.setattr(
-        QMessageBox,
-        "information",
+        MainWindow,
+        "_show_plain_summary",
         lambda _parent, _title, text: summary_messages.append(text),
     )
     window.unlock_button.click()
@@ -572,3 +574,25 @@ def test_close_confirmation_handles_batch_finishing_while_prompt_is_open(
     qtbot.waitUntil(lambda: not window.isVisible(), timeout=1000)
     qtbot.waitUntil(lambda: not window.findChildren(QThread), timeout=5000)
     assert summary_messages == []
+
+
+def test_batch_summary_displays_filenames_as_plain_text(qtbot, tmp_path, monkeypatch):
+    window, _source = _ready_window(qtbot, tmp_path)
+    summaries = []
+
+    def capture(dialog):
+        summaries.append(
+            (dialog.textFormat(), dialog.textInteractionFlags(), dialog.text())
+        )
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", capture)
+    filename = "<b>synthetic</b>.pdf"
+    window._show_plain_summary("Batch summary", filename)
+    assert summaries == [
+        (
+            Qt.TextFormat.PlainText,
+            Qt.TextInteractionFlag.TextSelectableByMouse,
+            filename,
+        )
+    ]
