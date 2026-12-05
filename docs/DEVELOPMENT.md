@@ -36,13 +36,6 @@ sudo apt-get update
 sudo apt-get install --yes libdbus-1-3 libegl1 libgl1
 ```
 
-On macOS Intel, pikepdf builds from source and needs qpdf headers and a
-shared library. CI and release packaging use
-[`build-intel-macos-qpdf.sh`](../.github/scripts/build-intel-macos-qpdf.sh)
-to build qpdf with its native crypto provider. See the
-[pikepdf source-build guide](https://pikepdf.readthedocs.io/en/latest/source_build.html)
-for local setup.
-
 For headless GUI test runs, set `QT_QPA_PLATFORM=offscreen` (CI sets this
 automatically).
 
@@ -57,9 +50,16 @@ pytest
 pytest --cov=pdf_unlocker --cov-report=term-missing
 ```
 
-CI runs the project checks with Python 3.12 on Ubuntu 22.04, Windows, and both
-macOS architectures. Ruff excludes the historical `unlock_pdfs.py` reference
-script from linting and formatting.
+CI runs the project checks with Python 3.12.10 on Ubuntu 22.04 x64,
+Windows x64, and macOS 15 on Apple Silicon. Source validation and packaging
+use the same [dependency constraints](../packaging/constraints.txt).
+To reproduce the Python environment in a fresh virtual environment, run:
+
+```sh
+python -m pip install -c packaging/constraints.txt setuptools
+python -m pip install --no-build-isolation --only-binary=:all: -c packaging/constraints.txt -e ".[dev]"
+python -m pip check
+```
 
 ### Verify the desktop workspace visually
 
@@ -93,8 +93,8 @@ on Linux to test X11. The smoke test loads the Qt window resources and unlocks
 a temporary synthetic encrypted PDF. Existing output artifacts are never
 overwritten.
 
-The native build creates a Windows x64 `.exe`, a macOS architecture-specific
-`.zip`, or a Linux x64 `.tar.gz`. Do not build an architecture from a different
-host. On Apple Silicon and Intel Macs, run the command on matching hardware to
-produce the corresponding bundle. See [Release](RELEASE.md) for baselines,
+The native build creates a Windows x64 `.exe`, a macOS ARM64 `.zip`, or an
+Ubuntu x64 `.tar.gz`. Build each artifact on its target operating system and
+architecture. Publication requires the packaged process to report a stable
+qpdf version of at least 12.4.3. See [Release](RELEASE.md) for baselines,
 system requirements, and signing/licensing limitations.

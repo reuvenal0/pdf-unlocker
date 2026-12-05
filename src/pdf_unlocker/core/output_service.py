@@ -1,9 +1,11 @@
 """Safe temporary-output and no-clobber publication helpers."""
 
 import os
+import stat
 import sys
-import tempfile
+from contextlib import ExitStack
 from pathlib import Path
+from uuid import uuid4
 
 
 class SourceDestinationAliasError(ValueError):
@@ -57,25 +59,95 @@ def validate_destination(source: Path, destination: Path) -> None:
         raise FileExistsError("The destination already exists.")
 
 
-def create_temporary_output(output_directory: Path) -> Path:
-    descriptor, temporary_name = tempfile.mkstemp(
-        prefix=".pdf-unlocker-",
-        suffix=".tmp",
-        dir=output_directory,
-    )
-    temporary = Path(temporary_name)
-    try:
-        os.close(descriptor)
-    except OSError:
-        temporary.unlink(missing_ok=True)
-        raise
-    return temporary
+class StagedOutput:
+    """Keep the verified stream inside a private directory on the output volume."""
+
+    def __init__(self, output_directory: Path) -> None:
+        self._resources = ExitStack()
+        self._parent_fd: int | None = None
+        self._stage_fd: int | None = None
+        output_directory = output_directory.resolve(strict=True)
+        if sys.platform == "win32":
+            from pdf_unlocker.core.windows_staging import create_private_directory
+
+            stage = output_directory / f".pdf-unlocker-{uuid4().hex}"
+            with self._resources as resources:
+                resources.enter_context(
+                    create_private_directory(output_directory, stage)
+                )
+                self.path = stage / "output.tmp"
+                self.stream = resources.enter_context(self.path.open("x+b"))
+                self._resources = resources.pop_all()
+        else:
+            with self._resources as resources:
+                parent_fd = os.open(output_directory, os.O_RDONLY | os.O_DIRECTORY)
+                resources.callback(os.close, parent_fd)
+                stage_name = f".pdf-unlocker-{uuid4().hex}"
+                os.mkdir(stage_name, mode=0o700, dir_fd=parent_fd)
+                resources.callback(os.rmdir, stage_name, dir_fd=parent_fd)
+                stage_fd = os.open(
+                    stage_name,
+                    os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                    dir_fd=parent_fd,
+                )
+                resources.callback(os.close, stage_fd)
+                details = os.fstat(stage_fd)
+                if (
+                    details.st_uid != os.geteuid()
+                    or stat.S_IMODE(details.st_mode) != 0o700
+                ):
+                    raise PermissionError(
+                        "The output staging directory is not private."
+                    )
+                fd = os.open(
+                    "output.tmp",
+                    os.O_RDWR | os.O_CREAT | os.O_EXCL,
+                    0o600,
+                    dir_fd=stage_fd,
+                )
+                resources.callback(os.unlink, "output.tmp", dir_fd=stage_fd)
+                try:
+                    stream = os.fdopen(fd, "w+b")
+                except BaseException:
+                    os.close(fd)
+                    raise
+                self.stream = resources.enter_context(stream)
+                self.path = output_directory / stage_name / "output.tmp"
+                self._stage_fd = stage_fd
+                self._parent_fd = parent_fd
+                self._resources = resources.pop_all()
+
+    def publish(self, destination: Path) -> None:
+        verified = os.fstat(self.stream.fileno())
+        staged = os.stat(
+            self.path if self._stage_fd is None else self.path.name,
+            dir_fd=self._stage_fd,
+            follow_symlinks=False,
+        )
+        if not stat.S_ISREG(staged.st_mode) or not os.path.samestat(verified, staged):
+            raise OSError("The staged output changed before publication.")
+        if self._stage_fd is None:
+            os.link(self.path, self.path.parent.parent / destination.name)
+        else:
+            os.link(
+                self.path.name,
+                destination.name,
+                src_dir_fd=self._stage_fd,
+                dst_dir_fd=self._parent_fd,
+                follow_symlinks=False,
+            )
+
+    def close(self) -> None:
+        self._resources.close()
 
 
-def publish_output(temporary: Path, destination: Path) -> None:
-    """Publish the verified output. The caller owns temporary-file cleanup."""
-    os.link(temporary, destination)
+def create_temporary_output(output_directory: Path) -> StagedOutput:
+    return StagedOutput(output_directory)
 
 
-def cleanup_temporary_output(temporary: Path) -> None:
-    temporary.unlink(missing_ok=True)
+def publish_output(temporary: StagedOutput, destination: Path) -> None:
+    temporary.publish(destination)
+
+
+def cleanup_temporary_output(temporary: StagedOutput) -> None:
+    temporary.close()

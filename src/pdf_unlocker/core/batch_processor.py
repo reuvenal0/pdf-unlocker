@@ -55,7 +55,6 @@ def _candidate_destination(
             and not destination.exists()
             and not destination.is_symlink()
         ):
-            reserved_names.add(key)
             return destination
         index += 1
 
@@ -156,6 +155,7 @@ def process_batch(
                     output_directory,
                     passwords,
                     destination=destination,
+                    expected_source=entry,
                 )
             else:
                 result = unlock_pdf(
@@ -164,6 +164,7 @@ def process_batch(
                     passwords,
                     destination=destination,
                     cancellation_token=token,
+                    expected_source=entry,
                 )
         except Exception:
             result = ProcessingResult(
@@ -172,6 +173,8 @@ def process_batch(
                 status=FileStatus.UNEXPECTED_ERROR,
                 error="An unexpected processing error occurred.",
             )
+        if result.status is FileStatus.UNLOCKED:
+            reserved_names.add(destination.name.casefold())
         record(result)
 
     return BatchSummary(tuple(results), elapsed_seconds=perf_counter() - started_at)

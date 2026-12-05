@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import os
+import stat
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, BinaryIO
 
 from pdf_unlocker.core import output_service
 from pdf_unlocker.core.cancellation import CancellationToken
+from pdf_unlocker.core.discovery import DiscoveredFile
 from pdf_unlocker.models import FileStatus, ProcessingResult
 
 if TYPE_CHECKING:
@@ -25,7 +28,7 @@ class OutputVerificationError(Exception):
     """A generated PDF did not pass the required output checks."""
 
 
-def _open_pdf(source: Path, password: str) -> pikepdf.Pdf:
+def _open_pdf(source: Path | BinaryIO, password: str) -> pikepdf.Pdf:
     import pikepdf
 
     return pikepdf.Pdf.open(source, password=password)
@@ -35,6 +38,8 @@ def _authenticate_source(
     source: Path,
     passwords: tuple[str, ...],
     cancellation_token: CancellationToken | None = None,
+    *,
+    stream: BinaryIO | None = None,
 ) -> _AuthenticationOutcome:
     import pikepdf
 
@@ -46,8 +51,13 @@ def _authenticate_source(
             "Processing was cancelled.",
         )
 
+    def open_candidate(password: str) -> pikepdf.Pdf:
+        if stream is not None:
+            stream.seek(0)
+        return _open_pdf(stream if stream is not None else source, password)
+
     try:
-        with _open_pdf(source, "") as probe:
+        with open_candidate("") as probe:
             if not probe.is_encrypted:
                 return _AuthenticationOutcome(
                     pdf=None,
@@ -91,7 +101,7 @@ def _authenticate_source(
         attempts += 1
 
         try:
-            pdf = _open_pdf(source, password)
+            pdf = open_candidate(password)
         except pikepdf.PasswordError:
             if cancellation_token is not None and cancellation_token.is_cancelled:
                 return _authentication_failure(
@@ -201,11 +211,17 @@ def _pdf_error_message(error: Exception) -> str:
     return "The PDF is invalid or could not be parsed."
 
 
-def _verify_output(output: Path, expected_page_count: int) -> None:
+def _verify_output(output: Path | BinaryIO, expected_page_count: int) -> None:
     import pikepdf
 
     try:
-        if output.stat().st_size == 0:
+        if isinstance(output, Path):
+            size = output.stat().st_size
+        else:
+            output.flush()
+            size = os.fstat(output.fileno()).st_size
+            output.seek(0)
+        if size == 0:
             raise OutputVerificationError("The generated PDF is empty.")
         with _open_pdf(output, "") as pdf:
             if pdf.is_encrypted:
@@ -229,6 +245,7 @@ def unlock_pdf(
     *,
     destination: Path | None = None,
     cancellation_token: CancellationToken | None = None,
+    expected_source: DiscoveredFile | None = None,
 ) -> ProcessingResult:
     if cancellation_token is not None and cancellation_token.is_cancelled:
         return _cancelled_result(source)
@@ -283,10 +300,48 @@ def unlock_pdf(
             error="Unable to prepare the output location.",
         )
 
-    if cancellation_token is None:
-        authentication = _authenticate_source(source, passwords)
-    else:
-        authentication = _authenticate_source(source, passwords, cancellation_token)
+    try:
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+        descriptor = os.open(source, flags)
+        try:
+            stream = os.fdopen(descriptor, "rb")
+        except BaseException:
+            os.close(descriptor)
+            raise
+    except OSError:
+        return ProcessingResult(
+            source, None, FileStatus.IO_ERROR, error="Unable to read the input PDF."
+        )
+    with stream:
+        try:
+            current = os.fstat(stream.fileno())
+            unchanged = expected_source is None or expected_source.matches(current)
+        except OSError:
+            unchanged = False
+            current = None
+        if not unchanged or current is None or not stat.S_ISREG(current.st_mode):
+            return ProcessingResult(
+                source,
+                None,
+                FileStatus.IO_ERROR,
+                error="The selected PDF changed or is no longer available.",
+            )
+        return _unlock_open_source(
+            source, stream, output_directory, passwords, destination, cancellation_token
+        )
+
+
+def _unlock_open_source(
+    source: Path,
+    stream: BinaryIO,
+    output_directory: Path,
+    passwords: tuple[str, ...],
+    destination: Path,
+    cancellation_token: CancellationToken | None,
+) -> ProcessingResult:
+    authentication = _authenticate_source(
+        source, passwords, cancellation_token, stream=stream
+    )
     if authentication.result is not None:
         return authentication.result
     assert authentication.pdf is not None
@@ -297,7 +352,7 @@ def unlock_pdf(
 
     import pikepdf
 
-    temporary: Path | None = None
+    temporary: output_service.StagedOutput | None = None
     result: ProcessingResult | None = None
     try:
         with authentication.pdf as pdf:
@@ -306,13 +361,13 @@ def unlock_pdf(
             if cancellation_token is not None and cancellation_token.is_cancelled:
                 result = _cancelled_result(source, authentication.attempts)
             else:
-                pdf.save(temporary, encryption=False)
+                pdf.save(temporary.stream, encryption=False)
         assert temporary is not None
         if result is None and cancellation_token is not None:
             if cancellation_token.is_cancelled:
                 result = _cancelled_result(source, authentication.attempts)
         if result is None:
-            _verify_output(temporary, expected_page_count)
+            _verify_output(temporary.stream, expected_page_count)
             if cancellation_token is not None and cancellation_token.is_cancelled:
                 result = _cancelled_result(source, authentication.attempts)
         if result is None:

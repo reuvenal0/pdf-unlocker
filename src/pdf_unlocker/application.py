@@ -9,7 +9,7 @@ from pathlib import Path
 from pdf_unlocker import __version__
 
 
-def _run_packaging_smoke_test() -> int:
+def _run_packaging_smoke_test(qpdf_report: Path | None = None) -> int:
     """Exercise packaged Qt resources and a synthetic PDF unlock."""
     import pikepdf
     from PySide6.QtCore import QSettings, QTimer
@@ -80,6 +80,9 @@ def _run_packaging_smoke_test() -> int:
         window.close()
         del window
 
+    if qpdf_report is not None:
+        with qpdf_report.open("x", encoding="utf-8") as report:
+            report.write(pikepdf.__libqpdf_version__ + "\n")
     return 0
 
 
@@ -87,6 +90,8 @@ def main() -> int:
     """Create and run the desktop application."""
     if sys.argv[1:] == ["--packaging-smoke-test"]:
         return _run_packaging_smoke_test()
+    if len(sys.argv) == 3 and sys.argv[1] == "--packaging-smoke-test":
+        return _run_packaging_smoke_test(Path(sys.argv[2]))
 
     from PySide6.QtWidgets import QApplication
 

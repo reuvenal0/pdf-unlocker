@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from typing import cast
 
+import pikepdf
 import pytest
 from PySide6.QtWidgets import QApplication
 
@@ -44,8 +45,12 @@ def test_packaging_smoke_test_argument_runs_smoke_test(
     assert main() == 0
 
 
-def test_packaging_smoke_test_runs_qt_and_pdf_workflow(qapp: QApplication) -> None:
-    assert _run_packaging_smoke_test() == 0
+def test_packaging_smoke_test_runs_qt_and_pdf_workflow(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    report = tmp_path / "qpdf-version.txt"
+    assert _run_packaging_smoke_test(report) == 0
+    assert report.read_text(encoding="utf-8").strip() == pikepdf.__libqpdf_version__
 
 
 def test_module_entry_point_imports_without_launching_gui(tmp_path: Path) -> None:

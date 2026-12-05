@@ -21,6 +21,9 @@ class DiscoveredFile:
             current = self.path.stat()
         except OSError:
             return False
+        return self.matches(current)
+
+    def matches(self, current: os.stat_result) -> bool:
         return stat.S_ISREG(current.st_mode) and _file_version(
             current
         ) == _file_version(self.details)

@@ -12,20 +12,23 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+from packaging.version import Version
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SPEC_FILE = PROJECT_ROOT / "packaging" / "pdf_unlocker.spec"
 BUILD_MANIFEST = "BUILD_MANIFEST.txt"
+# First upstream version intended to contain the reviewed qpdf security fixes.
+MINIMUM_QPDF = Version("12.4.3")
 
 
-def _target() -> tuple[str, str, str]:
+def _target() -> tuple[str, str]:
     machine = platform.machine().casefold()
     if sys.platform == "win32" and machine in ("amd64", "x86_64"):
-        return "windows", "x64", "PDF-Unlocker-Windows-x64"
-    if sys.platform == "darwin" and machine in ("arm64", "x86_64"):
-        arch = "arm64" if machine == "arm64" else "x64"
-        return "macos", arch, f"PDF-Unlocker-macOS-{arch}"
+        return "windows", "PDF-Unlocker-Windows-x64"
+    if sys.platform == "darwin" and machine == "arm64":
+        return "macos", "PDF-Unlocker-macOS-arm64"
     if sys.platform == "linux" and machine in ("amd64", "x86_64"):
-        return "linux", "x64", "PDF-Unlocker-Linux-x64"
+        return "linux", "PDF-Unlocker-Linux-x64"
     raise RuntimeError(
         f"Unsupported native build target: {sys.platform}/{platform.machine()}."
     )
@@ -108,24 +111,32 @@ def _extract_executable(
     return extract_directory / application_name / application_name
 
 
-def _smoke_test(executable: Path, *, native: bool) -> None:
+def _smoke_test(executable: Path, report: Path, *, native: bool) -> str:
     environment = os.environ.copy()
     if native:
         environment.pop("QT_QPA_PLATFORM", None)
     else:
         environment["QT_QPA_PLATFORM"] = "offscreen"
     subprocess.run(
-        [str(executable), "--packaging-smoke-test"],
+        [str(executable), "--packaging-smoke-test", str(report)],
         cwd=executable.parent,
         env=environment,
         check=True,
         timeout=180,
     )
+    bundled = report.read_text(encoding="utf-8").strip()
+    version = Version(bundled)
+    if version.is_prerelease or version.is_devrelease or version < MINIMUM_QPDF:
+        raise RuntimeError(
+            f"Packaged application loaded qpdf {bundled}. "
+            f"Release packaging requires a stable qpdf >= {MINIMUM_QPDF}."
+        )
+    return bundled
 
 
 def build(output_directory: Path, *, native_smoke: bool = False) -> list[Path]:
     """Build, launch-smoke-test, then publish native artifacts without overwrite."""
-    platform_name, architecture, application_name = _target()
+    platform_name, application_name = _target()
     if platform_name == "windows":
         artifact_name = f"{application_name}.exe"
         final_names = (
@@ -156,9 +167,6 @@ def build(output_directory: Path, *, native_smoke: bool = False) -> list[Path]:
         build_directory = temporary_directory / "generated"
         environment = os.environ.copy()
         environment["PDF_UNLOCKER_BUILD_DIR"] = str(build_directory)
-        environment["PDF_UNLOCKER_TARGET_ARCH"] = (
-            "arm64" if architecture == "arm64" else "x86_64"
-        )
 
         subprocess.run(
             [
@@ -206,7 +214,10 @@ def build(output_directory: Path, *, native_smoke: bool = False) -> list[Path]:
         executable = _extract_executable(
             platform_name, application_name, artifact, temporary_directory / "extracted"
         )
-        _smoke_test(executable, native=native_smoke)
+        bundled_qpdf = _smoke_test(
+            executable, temporary_directory / "qpdf-version.txt", native=native_smoke
+        )
+        print(f"Packaged application loaded qpdf {bundled_qpdf}.", flush=True)
 
         published: list[Path] = []
         try:

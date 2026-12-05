@@ -25,7 +25,6 @@ from PySide6.QtWidgets import (
     QBoxLayout,
     QCheckBox,
     QComboBox,
-    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -47,6 +46,7 @@ from pdf_unlocker.core.cancellation import CancellationToken
 from pdf_unlocker.models import BatchSummary, FileStatus, ProcessingResult
 from pdf_unlocker.ui.file_table import FileTableWidget
 from pdf_unlocker.ui.password_list import PasswordListWidget
+from pdf_unlocker.ui.path_dialog import choose_paths
 from pdf_unlocker.ui.theme_manager import ThemeManager
 from pdf_unlocker.ui.worker import BatchWorker
 
@@ -512,28 +512,24 @@ class MainWindow(QMainWindow):
         )
 
     def _choose_files(self) -> None:
-        filenames, _selected_filter = QFileDialog.getOpenFileNames(
-            self,
-            "Select PDF files",
-            "",
-            "PDF files (*.pdf *.PDF)",
-        )
+        filenames = choose_paths(self, "Select PDF files")
         if filenames:
             self.add_paths(filenames)
 
     def _choose_folder(self) -> None:
-        directory = QFileDialog.getExistingDirectory(self, "Select a folder")
-        if directory:
-            self.add_paths([directory])
+        directories = choose_paths(self, "Select a folder", directory=True)
+        if directories:
+            self.add_paths(directories)
 
     def _choose_output_directory(self) -> None:
-        directory = QFileDialog.getExistingDirectory(
+        directories = choose_paths(
             self,
             "Select output directory",
-            self.output_directory.text(),
+            directory=True,
+            initial=str(self._existing_output_directory() or ""),
         )
-        if directory:
-            self.output_directory.setText(directory)
+        if directories:
+            self.output_directory.setText(str(directories[0]))
 
     def _remove_selected(self) -> None:
         self.file_table.remove_selected()

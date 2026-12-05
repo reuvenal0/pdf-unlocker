@@ -233,6 +233,7 @@ class FileTableWidget(QTableWidget):
         self.selection_changed.emit()
 
     def _replace_rows(self, discovery: DiscoveryResult) -> None:
+        previous_files = self._files
         self._files = {
             entry.path: entry
             for entry in discovery.entries
@@ -247,6 +248,8 @@ class FileTableWidget(QTableWidget):
             path: result
             for path, result in self._results.items()
             if path in self._files
+            and path in previous_files
+            and previous_files[path].matches(self._files[path].details)
         }
         self._paths = [*self._files, *self._errors]
         self._row_by_path = {path: row for row, path in enumerate(self._paths)}

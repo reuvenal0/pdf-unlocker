@@ -34,6 +34,7 @@ def test_batch_allocates_deterministic_names_without_overwriting_existing_files(
         _passwords: tuple[str, ...],
         *,
         destination: Path | None = None,
+        expected_source=None,
     ) -> ProcessingResult:
         assert destination is not None
         calls.append((source, destination))
@@ -78,6 +79,7 @@ def test_batch_isolates_per_file_failures_and_reports_ordered_progress(
         _passwords: tuple[str, ...],
         *,
         destination: Path | None = None,
+        expected_source=None,
     ) -> ProcessingResult:
         calls.append(source)
         if source == sources[1]:
@@ -134,6 +136,7 @@ def test_unexpected_engine_error_is_safe_and_does_not_abort_batch(
         _passwords: tuple[str, ...],
         *,
         destination: Path | None = None,
+        expected_source=None,
     ) -> ProcessingResult:
         calls.append(source)
         if source == sources[0]:
@@ -174,6 +177,7 @@ def test_batch_avoids_source_destination_alias_when_output_is_source_folder(
         _passwords: tuple[str, ...],
         *,
         destination: Path | None = None,
+        expected_source=None,
     ) -> ProcessingResult:
         assert destination is not None
         calls.append(destination)
@@ -215,6 +219,7 @@ def test_batch_isolates_a_destination_race_and_continues(
         _passwords: tuple[str, ...],
         *,
         destination: Path | None = None,
+        expected_source=None,
     ) -> ProcessingResult:
         assert destination is not None
         calls.append(destination)
@@ -340,6 +345,7 @@ def test_batch_cancellation_marks_unprocessed_files(
         _passwords: tuple[str, ...],
         *,
         destination: Path | None = None,
+        expected_source=None,
         cancellation_token: batch_processor.CancellationToken | None = None,
     ) -> ProcessingResult:
         calls.append(source)

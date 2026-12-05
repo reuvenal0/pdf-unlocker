@@ -12,8 +12,9 @@ independent of Qt. The Qt Widgets presentation layer belongs under
 table. `pdf_unlocker.application` creates the Qt application and main window.
 Selection discovery runs in the Qt thread pool. Only the latest requested
 scan updates the table. Batch processing receives the displayed file snapshot
-and its discovery errors, and rechecks each file's type, identity, size, and
-modification time before processing.
+and its discovery errors. The engine checks the opened file handle against
+the discovery snapshot and uses that same handle throughout authentication.
+The queue discards old results when a rescan detects a new file version.
 
 Discovery deduplicates physical files where filesystem identities are
 available. Recursive scans skip directory symbolic links and Windows
@@ -37,7 +38,8 @@ progress and cancellation during processing, and the result after completion.
 Non-secret preferences are stored through `QSettings` in
 `pdf_unlocker.config.settings`. The settings interface exposes only the theme,
 recursive-scan preference, and window geometry. Passwords and selected file
-paths are held in memory. One bundled stylesheet uses the Light and Dark
+paths are held in memory. The application-owned path browser keeps folder
+navigation in memory. One bundled stylesheet uses the Light and Dark
 palette values. System mode follows Qt's platform color-scheme signal and uses
 Light when the platform supplies no preference.
 
@@ -53,5 +55,6 @@ The PyInstaller spec packages the application resources, Qt imports and
 platform plugins, pikepdf native dependencies, and a build-environment-specific
 third-party notice. The build helper generates Windows/macOS icons and runs a
 packaged smoke mode that initializes the main window and performs a synthetic
-PDF unlock before publishing the artifact. The smoke mode creates all test
+PDF unlock and reports the qpdf version loaded by the packaged process
+before publishing the artifact. The smoke mode creates all test
 files and passwords in a temporary directory.

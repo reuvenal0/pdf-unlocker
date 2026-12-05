@@ -7,7 +7,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import get_type_hints
+from typing import BinaryIO, get_type_hints
 
 import pikepdf
 import pytest
@@ -29,6 +29,7 @@ def test_unlock_pdf_has_declared_engine_interface() -> None:
         "passwords",
         "destination",
         "cancellation_token",
+        "expected_source",
     )
     assert tuple(hints[name] for name in parameters) == (
         Path,
@@ -36,6 +37,7 @@ def test_unlock_pdf_has_declared_engine_interface() -> None:
         tuple[str, ...],
         Path | None,
         CancellationToken | None,
+        pdf_engine.DiscoveredFile | None,
     )
     assert all(
         parameters[name].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
@@ -95,11 +97,11 @@ class FakePdf:
     def close(self) -> None:
         self.closed = True
 
-    def save(self, filename: Path, *, encryption: bool) -> None:
+    def save(self, filename: BinaryIO, *, encryption: bool) -> None:
         self.saved_encryption = encryption
         if self.save_error is not None:
             raise self.save_error
-        filename.write_bytes(b"decrypted PDF content")
+        filename.write(b"decrypted PDF content")
 
     def __enter__(self) -> FakePdf:
         return self
@@ -354,7 +356,7 @@ def test_cancellation_after_pdf_write_cleans_temporary_output(
     pdf = FakePdf(is_encrypted=True)
 
     class CancellingPdf(FakePdf):
-        def save(self, filename: Path, *, encryption: bool) -> None:
+        def save(self, filename: BinaryIO, *, encryption: bool) -> None:
             super().save(filename, encryption=encryption)
             token.cancel()
 
@@ -400,7 +402,7 @@ def test_cancellation_after_pdf_write_cleans_temporary_output(
     assert result.status is FileStatus.CANCELLED
     assert result.attempts == 1
     assert len(cleaned) == 1
-    assert not cleaned[0].exists()
+    assert not cleaned[0].path.parent.exists()
     assert list(output.iterdir()) == []
 
 
@@ -477,7 +479,7 @@ def test_unlock_pdf_saves_to_new_path_and_preserves_source(
     pdf = FakePdf(is_encrypted=True)
     operations: list[str] = []
 
-    def authenticated(_source: Path, _passwords: tuple[str, ...]) -> object:
+    def authenticated(*_args, **_kwargs) -> object:
         return pdf_engine._AuthenticationOutcome(pdf=pdf, result=None, attempts=2)
 
     monkeypatch.setattr(pdf_engine, "_authenticate_source", authenticated)
@@ -525,7 +527,7 @@ def test_unlock_pdf_writes_to_explicit_destination_in_output_directory(
     monkeypatch.setattr(
         pdf_engine,
         "_authenticate_source",
-        lambda _source, _passwords: pdf_engine._AuthenticationOutcome(
+        lambda *_args, **_kwargs: pdf_engine._AuthenticationOutcome(
             pdf=pdf,
             result=None,
             attempts=1,
@@ -689,7 +691,7 @@ def test_save_failure_returns_safe_io_error_and_cleans_temporary_output(
     monkeypatch.setattr(
         pdf_engine,
         "_authenticate_source",
-        lambda _source, _passwords: pdf_engine._AuthenticationOutcome(
+        lambda *_args, **_kwargs: pdf_engine._AuthenticationOutcome(
             pdf=pdf,
             result=None,
             attempts=1,
@@ -720,7 +722,7 @@ def test_pikepdf_save_error_returns_io_error_and_cleans_temporary_output(
     monkeypatch.setattr(
         pdf_engine,
         "_authenticate_source",
-        lambda _source, _passwords: pdf_engine._AuthenticationOutcome(
+        lambda *_args, **_kwargs: pdf_engine._AuthenticationOutcome(
             pdf=pdf,
             result=None,
             attempts=1,
@@ -746,10 +748,13 @@ def test_temporary_cleanup_failure_is_reported_and_leaves_no_final_output(
     output_directory.mkdir()
     pdf = FakePdf(is_encrypted=True, save_error=OSError("write failed"))
 
-    def authenticated(_source: Path, _passwords: tuple[str, ...]) -> object:
+    def authenticated(*_args, **_kwargs) -> object:
         return pdf_engine._AuthenticationOutcome(pdf=pdf, result=None, attempts=1)
 
-    def fail_cleanup(_temporary: Path) -> None:
+    staged = []
+
+    def fail_cleanup(temporary) -> None:
+        staged.append(temporary)
         raise PermissionError("private temporary path")
 
     with monkeypatch.context() as patch:
@@ -768,7 +773,7 @@ def test_temporary_cleanup_failure_is_reported_and_leaves_no_final_output(
     temporary_files = list(output_directory.iterdir())
     assert len(temporary_files) == 1
     assert temporary_files[0].name.startswith(".pdf-unlocker-")
-    pdf_engine.output_service.cleanup_temporary_output(temporary_files[0])
+    pdf_engine.output_service.cleanup_temporary_output(staged[0])
 
 
 def test_verification_failure_publishes_nothing_and_hides_error(
@@ -783,7 +788,7 @@ def test_verification_failure_publishes_nothing_and_hides_error(
     monkeypatch.setattr(
         pdf_engine,
         "_authenticate_source",
-        lambda _source, _passwords: pdf_engine._AuthenticationOutcome(
+        lambda *_args, **_kwargs: pdf_engine._AuthenticationOutcome(
             pdf=pdf,
             result=None,
             attempts=1,
@@ -816,7 +821,7 @@ def test_concurrent_output_creation_is_not_overwritten_or_left_partial(
     monkeypatch.setattr(
         pdf_engine,
         "_authenticate_source",
-        lambda _source, _passwords: pdf_engine._AuthenticationOutcome(
+        lambda *_args, **_kwargs: pdf_engine._AuthenticationOutcome(
             pdf=pdf,
             result=None,
             attempts=1,

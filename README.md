@@ -2,7 +2,8 @@
 
 **Unlock a batch of PDFs using passwords you already know.**
 
-PDF Unlocker is an offline desktop app for Windows, macOS, and Linux. Drop in
+PDF Unlocker is an offline desktop app for Windows x64, Apple Silicon macOS,
+and Ubuntu x64. Drop in
 files or whole folders, enter the passwords, and choose where to save the
 unlocked copies. Your original PDFs stay intact, and passwords stay in memory
 for the current run.
@@ -66,7 +67,7 @@ local folder outside the protected locations and start the batch again.
 
 ## Release and platform status
 
-**Version `0.1.0` is a release candidate.** Downloadable releases are pending.
+**Version `0.1.0` is a release candidate.** Downloadable releases are pending a patched qpdf build and platform verification.
 You can run the app from source today. The standalone packages bundle Python.
 The table records the earlier candidate builds. See [Release status](docs/PROGRESS.md)
 for verification of the redesigned workspace.
@@ -74,7 +75,6 @@ for verification of the redesigned workspace.
 | Platform | Verification |
 | --- | --- |
 | Windows 11 x64 | Standalone executable passed a native smoke test |
-| macOS 15 Intel | Extracted application bundle passed a native smoke test |
 | macOS 15 Apple Silicon | Source tests passed. Package validation is pending |
 | Ubuntu 22.04 x64 | Extracted archive passed an X11 smoke test without system Python |
 
@@ -102,7 +102,7 @@ python3.12 -m venv .venv
 ```
 
 See the [development guide](docs/DEVELOPMENT.md) for Ubuntu's Qt libraries,
-Intel Mac build prerequisites, and test commands.
+dependency constraints and test commands.
 
 ## Project documentation
 

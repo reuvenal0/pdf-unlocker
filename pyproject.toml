@@ -40,7 +40,6 @@ pdf_unlocker = ["resources/styles/*.qss", "resources/icons/*.svg"]
 target-version = "py312"
 line-length = 88
 extend-exclude = [
-    "unlock_pdfs.py",
     "build",
     "dist",
     "*.egg-info",
