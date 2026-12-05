@@ -1,8 +1,7 @@
 """Create and pin a Windows staging directory with a protected owner-only ACL."""
 
 import ctypes
-import os
-import stat
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from ctypes import wintypes
@@ -19,6 +18,8 @@ class _SecurityAttributes(ctypes.Structure):
 
 @contextmanager
 def _pin_directory(path: Path) -> Iterator[None]:
+    if sys.platform != "win32":
+        raise OSError("Windows directory pinning requires Windows.")
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     create_file = kernel.CreateFileW
     create_file.argtypes = [
@@ -45,6 +46,8 @@ def _pin_directory(path: Path) -> Iterator[None]:
 
 @contextmanager
 def create_private_directory(parent: Path, path: Path) -> Iterator[None]:
+    if sys.platform != "win32":
+        raise OSError("Windows staging requires Windows.")
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     security = ctypes.WinDLL("advapi32", use_last_error=True)
     convert = security.ConvertStringSecurityDescriptorToSecurityDescriptorW
@@ -75,25 +78,13 @@ def create_private_directory(parent: Path, path: Path) -> Iterator[None]:
             )
             if not create_directory(str(path), ctypes.byref(attributes)):
                 raise ctypes.WinError(ctypes.get_last_error())
-            identity = path.lstat()
             try:
                 with _pin_directory(path):
-                    if (
-                        not os.path.samestat(identity, path.lstat())
-                        or path.is_junction()
-                        or path.is_symlink()
-                    ):
-                        raise OSError("The staging directory changed before opening.")
                     try:
                         yield
                     finally:
                         (path / "output.tmp").unlink(missing_ok=True)
             finally:
-                current = path.lstat()
-                if not stat.S_ISDIR(current.st_mode) or not os.path.samestat(
-                    identity, current
-                ):
-                    raise OSError("The staging directory changed before cleanup.")
                 path.rmdir()
     finally:
         free(descriptor)

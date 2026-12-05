@@ -9,8 +9,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
-    QSizePolicy,
-    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -34,16 +32,7 @@ class _PasswordRow(QWidget):
         self.editor.setObjectName("passwordInput")
         self.editor.setEchoMode(QLineEdit.EchoMode.Password)
         self.editor.setPlaceholderText("Password")
-        self._preview = QLabel(self)
-        self._preview.setTextFormat(Qt.TextFormat.PlainText)
-        self._preview.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
-        self._preview.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
-        )
-        self._password_display = QStackedWidget(self)
-        self._password_display.addWidget(self.editor)
-        self._password_display.addWidget(self._preview)
-        layout.addWidget(self._password_display, 0, 1)
+        layout.addWidget(self.editor, 0, 1)
 
         self.nickname = QLineEdit(self)
         self.nickname.setObjectName("passwordNickname")
@@ -73,9 +62,8 @@ class _PasswordRow(QWidget):
         self._update_visibility_button()
 
     def _set_visible(self, visible: bool) -> None:
-        self._preview.setText(self.editor.text() if visible else "")
-        self._password_display.setCurrentWidget(
-            self._preview if visible else self.editor
+        self.editor.setEchoMode(
+            QLineEdit.EchoMode.Normal if visible else QLineEdit.EchoMode.Password
         )
         self._update_visibility_button()
 
@@ -175,7 +163,7 @@ class PasswordListWidget(QWidget):
         self._rows.pop(offset)
         self._rows_layout.removeWidget(row)
         row.editor.textChanged.disconnect(self.passwords_changed)
-        row.visibility_button.setChecked(False)
+        row.editor.setEchoMode(QLineEdit.EchoMode.Password)
         row.editor.setText("")
         row.nickname.setText("")
         row.hide()

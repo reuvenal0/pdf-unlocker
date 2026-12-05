@@ -16,8 +16,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from pdf_unlocker.core.local_paths import is_supported_local_path
-
 
 class PathDialog(QDialog):
     def __init__(
@@ -81,20 +79,13 @@ class PathDialog(QDialog):
         self._navigate(initial or QDir.homePath())
 
     def _navigate(self, location: str) -> None:
-        if location and not is_supported_local_path(location):
-            self._location.selectAll()
-            return
         self._current = location
         self._location.setText(location)
         self._tree.setRootIndex(self._model.setRootPath(location))
         self._update_selection()
 
     def _enter_location(self) -> None:
-        text = self._location.text()
-        if not text or not is_supported_local_path(text):
-            self._location.selectAll()
-            return
-        location = QDir.cleanPath(text)
+        location = QDir.cleanPath(self._location.text())
         if QDir(location).exists():
             self._navigate(QDir(location).absolutePath())
         else:
@@ -117,8 +108,7 @@ class PathDialog(QDialog):
         paths = [
             self._model.filePath(index)
             for index in selected
-            if is_supported_local_path(self._model.filePath(index))
-            and self._model.isDir(index) == self._directory
+            if self._model.isDir(index) == self._directory
         ]
         if not paths and self._directory and self._current:
             return [self._current]

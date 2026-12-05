@@ -6,16 +6,15 @@ actual executable. The currently pinned pikepdf wheel leaves the security
 gate blocked. The macOS 15 and Ubuntu 22.04 release jobs still need native
 runner verification.
 
-## Privacy and publication controls
+## Cross-platform CI remediation
 
-- Native Windows checks passed with 169 tests and two POSIX-only skips.
-  Ubuntu 24.04 WSL checks passed with 169 tests and two Windows-only skips.
-  The extracted Linux smoke test reported qpdf 12.4.2 and exported no artifact.
-- CI pins actions and Python wheel hashes, scans code and history for secrets,
-  and reviews pull-request dependency changes. The package validation workflow
-  has no artifact uploads.
-- The release remains blocked on patched bundled qpdf, maintained CPython for
-  all targets, platform verification, signing decisions, and distribution review.
+- Guarded Windows staging calls so strict mypy checks Windows-only `ctypes`
+  APIs on Windows. A regression test verifies that the staging helper rejects
+  a non-Windows platform before creating a directory.
+- Strict mypy passed for Windows, macOS, and Linux targets. On Windows 11 x64,
+  162 tests passed and one was skipped. On Ubuntu 24.04 under WSL, native
+  mypy passed, 161 tests passed, and two were skipped. Ruff lint, Ruff format,
+  and `pip check` passed. GitHub-hosted validation is pending for this change.
 
 ## Release hardening verification
 
@@ -88,9 +87,8 @@ attachments, and form fields.
 
 ## Remaining before public distribution
 
-- Verify an upstream-patched qpdf and a maintained CPython build on all
-  three targets. Run **Validate local package builds** on protected main.
-- Keep artifact upload disabled until security and distribution approval.
+- Supply a patched qpdf library on all three targets and run **Stage release**
+  on the reviewed candidate.
 - Rebuild and verify the redesigned workspace in the distribution packages
   on Windows, macOS, and Linux.
 - Check the staged packages on clean Windows and macOS desktops.

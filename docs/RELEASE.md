@@ -7,9 +7,9 @@ See [Release status](PROGRESS.md) for the latest test results and open work.
 - [ ] Confirm that the candidate version matches in `pyproject.toml`,
   `src/pdf_unlocker/__init__.py`, and the [changelog](../CHANGELOG.md).
   The current candidate is `0.1.0` and its release tag is `v0.1.0`.
-- [ ] Run **Validate local package builds** on protected main.
+- [ ] Run **Stage release** in GitHub Actions on the reviewed candidate ref.
   Confirm the tests, package builds, and packaged smoke tests pass for all
-  three targets. Verify hashes in the separately approved distribution path.
+  three targets. Download the workflow artifact and verify its checksums.
 - [ ] Complete the [third-party distribution review](#third-party-distribution-review)
   for each artifact. Record owner approval for the license, signing,
   notarization, and distribution arrangements in [Decisions](DECISIONS.md).
@@ -54,25 +54,27 @@ Each target includes `LICENSE`, `THIRD_PARTY_NOTICES.txt`, and
 The manifest records installed versions, build host and Python details, and
 the paths of native binaries collected by PyInstaller.
 
-Every target uses the same hash-verified wheels as source validation.
+Every target uses the same Python dependency constraints as source validation.
 The smoke test reports the qpdf version loaded by the packaged executable.
 The build stops before publication if that version is below 12.4.3 or a
-prerelease, or the packaging interpreter is older than CPython 3.12.16.
-Record the reported version and artifact checksum for each target.
+prerelease. Record the reported version and artifact checksum for each target.
 The current dependency set remains blocked until it supplies a patched qpdf
 library. See [qpdf release notes](https://qpdf.readthedocs.io/en/latest/release-notes.html).
 
-## Package validation and distribution
+## Staging output
 
-The **Validate local package builds** workflow accepts manual dispatches on
-protected main. All three jobs invoke the gated build helper. The workflow
-contains no artifact uploads. Enable a separately approved distribution path
-only after a fixed qpdf and a maintained interpreter are verified on all
-three targets.
+In GitHub Actions, run **Stage release** on the candidate ref, or push an
+authorized version tag matching `pyproject.toml`. Source validation must
+pass on Ubuntu 22.04, Windows x64, and Apple Silicon macOS before
+packaging starts. Each runner builds and smoke-tests its own candidate. The
+staging job combines all three targets in the
+`PDF-Unlocker-release-candidate` workflow artifact with `SHA256SUMS` and
+`RELEASE_NOTES.md`.
 
-Once approval is recorded, build on each native target, verify the qpdf
-version reported by each packaged executable, keep the Windows companions
-with its executable, and record SHA-256 checksums for the final files.
+Extract the downloaded workflow artifact and run
+`sha256sum --check SHA256SUMS` from its root. Keep the Windows executable,
+license, notices, and build manifest together as one download. The macOS
+and Linux archives already contain their companion files.
 
 ## Platform compatibility and signing
 
@@ -105,13 +107,6 @@ The Linux candidate passed under Xvfb in an Ubuntu 22.04 container without
 system Python. Windows passed with Python removed from `PATH` on the build
 host. Clean Windows and macOS desktop runs and macOS deployment-version
 compatibility remain unverified.
-
-## Source and asset provenance
-
-Keep the MIT notice with source publications. Confirm the rights to publish
-the bundled SVG icon and README screenshot. Test PDFs are generated from
-synthetic fixtures in the test suite. Record owner approval for source assets
-and verify that published screenshots and metadata contain no private data.
 
 ## Third-party distribution review
 

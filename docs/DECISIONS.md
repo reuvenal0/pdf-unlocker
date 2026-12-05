@@ -21,8 +21,8 @@
   application archives.
 - Generate platform icons from the application SVG. Include the MIT
   project license, third-party notices, and build manifest in the package.
-- Validate candidate packages in GitHub Actions on protected main. CI has no
-  artifact upload path. Candidate builds use no distribution signing identity.
+- Stage candidate packages, checksums, and validation notes in GitHub Actions
+  for review. Candidate builds use no distribution signing identity.
 - Record owner approval here for public distribution, the Qt licensing and
   library replacement arrangement, and the signing and notarization choices.
   All three decisions are pending.

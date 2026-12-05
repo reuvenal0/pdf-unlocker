@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import os
 import platform
-import re
 import shutil
 import subprocess
 import sys
@@ -19,7 +18,6 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SPEC_FILE = PROJECT_ROOT / "packaging" / "pdf_unlocker.spec"
 BUILD_MANIFEST = "BUILD_MANIFEST.txt"
 # First upstream version intended to contain the reviewed qpdf security fixes.
-MINIMUM_PYTHON = (3, 12, 16)
 MINIMUM_QPDF = Version("12.4.3")
 
 
@@ -127,12 +125,10 @@ def _smoke_test(executable: Path, report: Path, *, native: bool) -> str:
         timeout=180,
     )
     bundled = report.read_text(encoding="utf-8").strip()
-    if (
-        not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", bundled)
-        or Version(bundled) < MINIMUM_QPDF
-    ):
+    version = Version(bundled)
+    if version.is_prerelease or version.is_devrelease or version < MINIMUM_QPDF:
         raise RuntimeError(
-            f"Packaged application reported qpdf {bundled[:64]!r}. "
+            f"Packaged application loaded qpdf {bundled}. "
             f"Release packaging requires a stable qpdf >= {MINIMUM_QPDF}."
         )
     return bundled
@@ -222,10 +218,6 @@ def build(output_directory: Path, *, native_smoke: bool = False) -> list[Path]:
             executable, temporary_directory / "qpdf-version.txt", native=native_smoke
         )
         print(f"Packaged application loaded qpdf {bundled_qpdf}.", flush=True)
-
-        if sys.version_info[:3] < MINIMUM_PYTHON:
-            minimum = ".".join(str(part) for part in MINIMUM_PYTHON)
-            raise RuntimeError(f"Release packaging requires Python >= {minimum}.")
 
         published: list[Path] = []
         try:

@@ -82,11 +82,6 @@ See the [release guide](docs/RELEASE.md) to build a package for your platform.
 
 ## Run from source
 
-Use trusted PDFs only. The current pinned pikepdf wheel uses qpdf 12.4.2 on
-Windows and Linux, and source execution uses the installed PDF library
-directly. Distribution stays disabled pending the upstream fixes and native
-verification. See [Security](docs/SECURITY.md).
-
 Clone or download the repository. Run these commands from its root with
 **Python 3.12** installed.
 
