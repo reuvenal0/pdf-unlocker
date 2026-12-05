@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING, BinaryIO
 from pdf_unlocker.core import output_service
 from pdf_unlocker.core.cancellation import CancellationToken
 from pdf_unlocker.core.discovery import DiscoveredFile
-from pdf_unlocker.core.local_paths import is_supported_local_path
 from pdf_unlocker.models import FileStatus, ProcessingResult
 
 if TYPE_CHECKING:
@@ -252,25 +251,7 @@ def unlock_pdf(
         return _cancelled_result(source)
     destination = destination or output_directory / source.name
 
-    if not all(
-        is_supported_local_path(path)
-        for path in (source, output_directory, destination)
-    ):
-        return ProcessingResult(
-            source,
-            None,
-            FileStatus.IO_ERROR,
-            error="Choose local input and output paths.",
-        )
-
     try:
-        if source.is_symlink() or source.is_junction():
-            raise OSError("Linked PDFs are not processed.")
-        if not all(
-            is_supported_local_path(path.resolve())
-            for path in (source, output_directory)
-        ):
-            raise OSError("Unsupported resolved path.")
         if destination.parent.resolve() != output_directory.resolve():
             return ProcessingResult(
                 source=source,
@@ -320,12 +301,7 @@ def unlock_pdf(
         )
 
     try:
-        flags = (
-            os.O_RDONLY
-            | getattr(os, "O_BINARY", 0)
-            | getattr(os, "O_NONBLOCK", 0)
-            | getattr(os, "O_NOFOLLOW", 0)
-        )
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
         descriptor = os.open(source, flags)
         try:
             stream = os.fdopen(descriptor, "rb")

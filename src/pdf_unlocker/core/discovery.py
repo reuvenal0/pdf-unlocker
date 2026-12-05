@@ -8,7 +8,6 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from pdf_unlocker.core.local_paths import is_supported_local_path
 from pdf_unlocker.models import FileStatus, ProcessingResult
 
 
@@ -76,12 +75,6 @@ def discover_pdfs(
         if path.suffix.casefold() != ".pdf":
             return
         try:
-            if (
-                not is_supported_local_path(path)
-                or path.is_symlink()
-                or path.is_junction()
-            ):
-                raise OSError("Unsupported input path.")
             if not path.is_file():
                 errors.append(
                     _failure(path, FileStatus.IO_ERROR, "Unable to read the input.")
@@ -109,8 +102,6 @@ def discover_pdfs(
                 if directory.is_symlink() or directory.is_junction():
                     continue
                 resolved = directory.resolve(strict=True)
-                if not is_supported_local_path(resolved):
-                    raise OSError("Unsupported folder path.")
                 identity = _identity(resolved, resolved.stat())
                 if identity in visited_directories:
                     continue
@@ -135,12 +126,16 @@ def discover_pdfs(
                     if child.is_junction():
                         continue
                     if child.is_symlink():
-                        if child.suffix.casefold() == ".pdf":
+                        if child.is_dir():
+                            continue
+                        if child.is_file():
+                            add_pdf(child)
+                        elif child.suffix.casefold() == ".pdf":
                             errors.append(
                                 _failure(
                                     child,
                                     FileStatus.IO_ERROR,
-                                    "Linked PDFs are not processed.",
+                                    "Unable to read the input.",
                                 )
                             )
                     elif child.is_dir():
@@ -169,22 +164,17 @@ def discover_pdfs(
 
     for path in inputs:
         try:
-            if not is_supported_local_path(path):
-                errors.append(
-                    _failure(path, FileStatus.IO_ERROR, "Choose a local input path.")
-                )
-                continue
-            if path.is_symlink() or path.is_junction():
+            is_link = path.is_symlink() or path.is_junction()
+            mode = path.stat().st_mode
+            if is_link and stat.S_ISDIR(mode):
                 errors.append(
                     _failure(
                         path,
                         FileStatus.IO_ERROR,
-                        "Linked folders are not scanned. Linked PDFs are not processed.",
+                        "Linked folders are not scanned.",
                     )
                 )
-                continue
-            mode = path.stat().st_mode
-            if stat.S_ISDIR(mode):
+            elif stat.S_ISDIR(mode):
                 scan_directory(path)
             elif stat.S_ISREG(mode):
                 if path.suffix.casefold() == ".pdf":

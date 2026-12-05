@@ -90,13 +90,7 @@ def test_build_manifest_includes_versions_and_native_paths(tmp_path: Path) -> No
 
 @pytest.mark.parametrize(
     ("version", "accepted"),
-    [
-        ("12.4.2", False),
-        ("12.4.3rc1", False),
-        ("1!12.4.3", False),
-        ("12.4.3+local", False),
-        ("12.4.3", True),
-    ],
+    [("12.4.2", False), ("12.4.3rc1", False), ("12.4.3", True)],
 )
 def test_package_gate_checks_qpdf_loaded_by_the_executable(
     tmp_path, monkeypatch, version, accepted

@@ -50,16 +50,14 @@ pytest
 pytest --cov=pdf_unlocker --cov-report=term-missing
 ```
 
-CI runs on Ubuntu 22.04 x64 with Python 3.12.16 and on Windows x64 and
-Apple Silicon macOS with Python 3.12.10 for compatibility testing.
-Use the same [wheel hash lock](../packaging/requirements-lock.txt) as CI.
-Update the dependency constraints and wheel hashes together and review native
-libraries separately.
+CI runs the project checks with Python 3.12.10 on Ubuntu 22.04 x64,
+Windows x64, and macOS 15 on Apple Silicon. Source validation and packaging
+use the same [dependency constraints](../packaging/constraints.txt).
 To reproduce the Python environment in a fresh virtual environment, run:
 
 ```sh
-python -m pip --isolated install --require-hashes --only-binary=:all: --no-deps --index-url https://pypi.org/simple -r packaging/requirements-lock.txt
-python -m pip --isolated install --no-index --no-build-isolation --no-deps -e ".[dev]"
+python -m pip install -c packaging/constraints.txt setuptools
+python -m pip install --no-build-isolation --only-binary=:all: -c packaging/constraints.txt -e ".[dev]"
 python -m pip check
 ```
 
@@ -98,5 +96,5 @@ overwritten.
 The native build creates a Windows x64 `.exe`, a macOS ARM64 `.zip`, or an
 Ubuntu x64 `.tar.gz`. Build each artifact on its target operating system and
 architecture. Publication requires the packaged process to report a stable
-qpdf version of at least 12.4.3 and CPython 3.12.16 or later. See [Release](RELEASE.md) for baselines,
+qpdf version of at least 12.4.3. See [Release](RELEASE.md) for baselines,
 system requirements, and signing/licensing limitations.

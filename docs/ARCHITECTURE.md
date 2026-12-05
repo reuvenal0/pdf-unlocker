@@ -17,8 +17,8 @@ the discovery snapshot and uses that same handle throughout authentication.
 The queue discards old results when a rescan detects a new file version.
 
 Discovery deduplicates physical files where filesystem identities are
-available. Discovery skips symbolic links and Windows junctions before opening
-selected documents. The engine tries distinct candidate passwords in supplied order
+available. Recursive scans skip directory symbolic links and Windows
+junctions. The engine tries distinct candidate passwords in supplied order
 and preserves the exact text of each password.
 
 The batch processor checks names case-insensitively and allocates the first

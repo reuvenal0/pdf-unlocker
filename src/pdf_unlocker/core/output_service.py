@@ -59,18 +59,6 @@ def validate_destination(source: Path, destination: Path) -> None:
         raise FileExistsError("The destination already exists.")
 
 
-def _remove_staging_directory(
-    name: str, parent_fd: int, identity: os.stat_result
-) -> None:
-    try:
-        current = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
-    except FileNotFoundError:
-        return
-    if not stat.S_ISDIR(current.st_mode) or not os.path.samestat(identity, current):
-        raise OSError("The staging directory changed before cleanup.")
-    os.rmdir(name, dir_fd=parent_fd)
-
-
 class StagedOutput:
     """Keep the verified stream inside a private directory on the output volume."""
 
@@ -96,10 +84,7 @@ class StagedOutput:
                 resources.callback(os.close, parent_fd)
                 stage_name = f".pdf-unlocker-{uuid4().hex}"
                 os.mkdir(stage_name, mode=0o700, dir_fd=parent_fd)
-                identity = os.stat(stage_name, dir_fd=parent_fd, follow_symlinks=False)
-                resources.callback(
-                    _remove_staging_directory, stage_name, parent_fd, identity
-                )
+                resources.callback(os.rmdir, stage_name, dir_fd=parent_fd)
                 stage_fd = os.open(
                     stage_name,
                     os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
@@ -108,8 +93,7 @@ class StagedOutput:
                 resources.callback(os.close, stage_fd)
                 details = os.fstat(stage_fd)
                 if (
-                    not os.path.samestat(identity, details)
-                    or details.st_uid != os.geteuid()
+                    details.st_uid != os.geteuid()
                     or stat.S_IMODE(details.st_mode) != 0o700
                 ):
                     raise PermissionError(

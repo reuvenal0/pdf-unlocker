@@ -43,7 +43,6 @@ from PySide6.QtWidgets import (
 
 from pdf_unlocker.config.settings import SettingsStore, Theme
 from pdf_unlocker.core.cancellation import CancellationToken
-from pdf_unlocker.core.local_paths import is_supported_local_path
 from pdf_unlocker.models import BatchSummary, FileStatus, ProcessingResult
 from pdf_unlocker.ui.file_table import FileTableWidget
 from pdf_unlocker.ui.password_list import PasswordListWidget
@@ -149,8 +148,7 @@ class DropZone(QFrame):
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if event.mimeData().hasUrls() and any(
-            url.isLocalFile() and is_supported_local_path(url.toLocalFile())
-            for url in event.mimeData().urls()
+            url.isLocalFile() for url in event.mimeData().urls()
         ):
             self._set_drag_active(True)
             event.acceptProposedAction()
@@ -166,7 +164,7 @@ class DropZone(QFrame):
         paths = [
             Path(url.toLocalFile())
             for url in event.mimeData().urls()
-            if url.isLocalFile() and is_supported_local_path(url.toLocalFile())
+            if url.isLocalFile()
         ]
         if paths:
             self.paths_dropped.emit(paths)
@@ -580,9 +578,7 @@ class MainWindow(QMainWindow):
             return None
         try:
             output = Path(output_text).expanduser()
-            return (
-                output if is_supported_local_path(output) and output.is_dir() else None
-            )
+            return output if output.is_dir() else None
         except (OSError, RuntimeError, ValueError):
             return None
 
@@ -783,14 +779,11 @@ class MainWindow(QMainWindow):
                 f"\n\nTemporary-file cleanup warnings: {warning_count}. "
                 "See the affected status cells for details."
             )
-        self._show_plain_summary("Batch summary", message)
-
-    def _show_plain_summary(self, title: str, message: str) -> None:
-        dialog = QMessageBox(QMessageBox.Icon.Information, title, "", parent=self)
-        dialog.setTextFormat(Qt.TextFormat.PlainText)
-        dialog.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        dialog.setText(message)
-        dialog.exec()
+        QMessageBox.information(
+            self,
+            "Batch summary",
+            message,
+        )
 
     def _open_output_directory(self) -> None:
         output = self._existing_output_directory()
