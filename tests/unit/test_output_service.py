@@ -5,11 +5,12 @@ from __future__ import annotations
 import os
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
-from pdf_unlocker.core import output_service
+from pdf_unlocker.core import output_service, windows_staging
 
 
 def test_temporary_output_is_created_in_destination_with_restricted_mode(
@@ -34,6 +35,19 @@ def test_temporary_output_is_created_in_destination_with_restricted_mode(
 def test_temporary_output_requires_existing_output_directory(tmp_path: Path) -> None:
     with pytest.raises(OSError):
         output_service.create_temporary_output(tmp_path / "missing")
+
+
+def test_windows_staging_rejects_non_windows_platform(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stage = tmp_path / "stage"
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "platform", "linux")
+        with pytest.raises(OSError, match="Windows staging requires Windows"):
+            with windows_staging.create_private_directory(tmp_path, stage):
+                pytest.fail("Windows staging opened on Linux")
+
+    assert not stage.exists()
 
 
 def test_validate_destination_rejects_source_alias(tmp_path: Path) -> None:

@@ -1,6 +1,7 @@
 """Create and pin a Windows staging directory with a protected owner-only ACL."""
 
 import ctypes
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from ctypes import wintypes
@@ -17,6 +18,8 @@ class _SecurityAttributes(ctypes.Structure):
 
 @contextmanager
 def _pin_directory(path: Path) -> Iterator[None]:
+    if sys.platform != "win32":
+        raise OSError("Windows directory pinning requires Windows.")
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     create_file = kernel.CreateFileW
     create_file.argtypes = [
@@ -43,6 +46,8 @@ def _pin_directory(path: Path) -> Iterator[None]:
 
 @contextmanager
 def create_private_directory(parent: Path, path: Path) -> Iterator[None]:
+    if sys.platform != "win32":
+        raise OSError("Windows staging requires Windows.")
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     security = ctypes.WinDLL("advapi32", use_last_error=True)
     convert = security.ConvertStringSecurityDescriptorToSecurityDescriptorW

@@ -6,6 +6,16 @@ actual executable. The currently pinned pikepdf wheel leaves the security
 gate blocked. The macOS 15 and Ubuntu 22.04 release jobs still need native
 runner verification.
 
+## Cross-platform CI remediation
+
+- Guarded Windows staging calls so strict mypy checks Windows-only `ctypes`
+  APIs on Windows. A regression test verifies that the staging helper rejects
+  a non-Windows platform before creating a directory.
+- Strict mypy passed for Windows, macOS, and Linux targets. On Windows 11 x64,
+  162 tests passed and one was skipped. On Ubuntu 24.04 under WSL, native
+  mypy passed, 161 tests passed, and two were skipped. Ruff lint, Ruff format,
+  and `pip check` passed. GitHub-hosted validation is pending for this change.
+
 ## Release hardening verification
 
 - Windows 11 x64, Python 3.12.10. The full suite passed with 161 tests
